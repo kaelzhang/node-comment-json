@@ -3,7 +3,7 @@ const test = require('ava')
 const {resolve} = require('test-fixture')()
 const fs = require('fs')
 
-const {parse, stringify} = require('..')
+const {parse, stringify, assign} = require('..')
 const {
   set_raw_string_literal,
   get_raw_string_literal
@@ -253,6 +253,86 @@ test('preserve blank line after inline block comment in arrays', t => {
 ]`
 
   t.is(stringify(parse(content), null, 2), content)
+})
+
+test('preserve blank lines around a comment after an inline comment', t => {
+  const content = `{
+  "a": 1, /* x */
+
+  // w
+
+  "b": 2
+}`
+
+  t.is(stringify(parse(content), null, 2), content)
+})
+
+test('preserve blank line before a comment after an inline line comment', t => {
+  const content = `[
+  1, // x
+
+  // w
+  2
+]`
+
+  t.is(stringify(parse(content), null, 2), content)
+})
+
+test('keep a comment on its own line after an inline block comment', t => {
+  const content = `{
+  "a": 1, /* x */
+  /* w */
+  "b": 2
+}`
+
+  t.is(stringify(parse(content), null, 2), content)
+})
+
+test('indent the first property after comments merged by assign', t => {
+  const obj = parse(`{
+  "x": {
+    /* c */
+  }
+}`)
+
+  assign(obj.x, parse(`{
+
+
+  "a": 1
+}`))
+
+  t.is(stringify(obj, null, 2), `{
+  "x": {
+    /* c */
+
+
+    "a": 1
+  }
+}`)
+})
+
+test('start a new line after a line comment', t => {
+  const obj = parse(`{
+  "a": 1,
+  "b": 2
+}`)
+
+  obj[Symbol.for('after:a')] = [{
+    type: 'LineComment',
+    value: ' x',
+    inline: true
+  }]
+  obj[Symbol.for('before:b')] = [{
+    type: 'BlockComment',
+    value: ' y ',
+    inline: true
+  }]
+
+  t.is(stringify(obj, null, 2), `{
+  "a": 1, // x
+  /* y */
+  "b": 2
+}`)
 })
 
 test('render explicit BlankLine tokens between comments', t => {
