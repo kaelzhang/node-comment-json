@@ -40,7 +40,12 @@ const quote = JSON.stringify
 const comment_stringify = (value, line) => line
   ? `//${value}`
   : `/*${value}*/`
-const repeat_line_breaks = (line_breaks, gap) => (LF + gap).repeat(line_breaks)
+// `line_breaks` line breaks, then `gap` to indent the line after them. A
+//   blank line between them stays empty: indenting it would only leave
+//   trailing whitespace behind.
+const repeat_line_breaks = (line_breaks, gap) => line_breaks > 0
+  ? LF.repeat(line_breaks - 1) + LF + gap
+  : EMPTY
 
 const comments_of = (host, symbol_tag) => host[Symbol.for(symbol_tag)] || []
 
@@ -359,11 +364,6 @@ const get_indent = space => typeof space === 'string'
     ? SPACE.repeat(space)
     : EMPTY
 
-const normalize_blank_lines = str =>
-  typeof str === 'string'
-    ? str.replace(/\n[ \t]+(?=\n)/g, '\n')
-    : str
-
 /**
  * Converts a JavaScript value to a JavaScript Object Notation (JSON) string
  * with comments preserved.
@@ -420,11 +420,9 @@ module.exports = (value, replacer_, space) => {
 
   clean()
 
-  const output = is_object(value)
+  return is_object(value)
     ? process_comments(value, PREFIX_BEFORE_ALL, EMPTY, true).trimLeft()
       + str
       + process_comments(value, PREFIX_AFTER_ALL, EMPTY).trimRight()
     : str
-
-  return normalize_blank_lines(output)
 }

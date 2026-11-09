@@ -288,6 +288,12 @@ test('keep a comment on its own line after an inline block comment', t => {
   t.is(stringify(parse(content), null, 2), content)
 })
 
+test('keep a whitespace-only line inside a block comment', t => {
+  const content = '{\n  /*\n   * a\n   \n   */\n  "a": 1\n}'
+
+  t.is(stringify(parse(content), null, 2), content)
+})
+
 test('indent the first property after comments merged by assign', t => {
   const obj = parse(`{
   "x": {
