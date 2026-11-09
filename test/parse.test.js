@@ -92,6 +92,34 @@ const cases = [
     }
   },
   {
+    d: 'object with comments after and below a trailing comma',
+    s: `{
+  "foo": "bar", /* after comma */
+  // before close
+}`,
+    o: '{"foo":"bar"}',
+    e (t, obj) {
+      t.deepEqual(
+        obj[Symbol.for('after:foo')].map(({value}) => value),
+        [' after comma ', ' before close']
+      )
+    }
+  },
+  {
+    d: 'array with comments after and below a trailing comma',
+    s: `[
+  1, /* after comma */
+  // before close
+]`,
+    o: '[1]',
+    e (t, obj) {
+      t.deepEqual(
+        obj[Symbol.for('after:0')].map(({value}) => value),
+        [' after comma ', ' before close']
+      )
+    }
+  },
+  {
     d: 'comment at the top',
     s: '//top\n{"a":1}',
     o: '{"a":1}',

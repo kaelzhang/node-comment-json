@@ -241,7 +241,17 @@ const assign_comments = prefix => {
     return
   }
 
-  define(comments_host, symbolFor(prefix), unassigned_comments)
+  const symbol = symbolFor(prefix)
+
+  // After a trailing comma, the comments before the closing bracket share
+  //   `after:<last>` with the ones after the comma, so they are added to them
+  define(
+    comments_host,
+    symbol,
+    Object.hasOwn(comments_host, symbol)
+      ? comments_host[symbol].concat(unassigned_comments)
+      : unassigned_comments
+  )
 
   unassigned_comments = null
 }
