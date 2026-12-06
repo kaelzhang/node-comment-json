@@ -159,14 +159,16 @@ const join = (one, two, gap) =>
       // might both exist if user mannually add comments to the object
       // and make a mistake.
       // SO, we are not to only trimRight but trim for both sides.
-      // The trailing `LF + gap` plus the trailing line breaks of `one`
-      // already supply some line breaks, so only emit the blank lines that
-      // `two` carries beyond those, otherwise `two.trim()` would drop them.
+      // The trailing line breaks of `one`, and the trailing `LF + gap` when
+      // `two` has no comments, already supply some line breaks, so only emit
+      // the ones that `two` carries beyond those, otherwise `two.trim()`
+      // would drop them.
       ? one
         + repeat_line_breaks(
           Math.max(
             count_leading_line_breaks(two)
-              - count_trailing_line_breaks(one) - 1,
+              - count_trailing_line_breaks(one)
+              - (two.trim() ? 0 : 1),
             0
           ),
           gap
