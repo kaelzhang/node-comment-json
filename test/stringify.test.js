@@ -249,6 +249,29 @@ test('preserve blank line after inline block comment in arrays', t => {
   t.is(stringify(parse(content), null, 2), content)
 })
 
+test('keep line break after inline block comment', t => {
+  const content = `{
+  "a": 1, /* x */
+  // y
+  "b": 2, /* z */
+
+  /* w */
+  "c": 3
+}`
+
+  t.is(stringify(parse(content), null, 2), content)
+})
+
+test('keep line break after inline block comment in arrays', t => {
+  const content = `[
+  1, /* x */
+  // y
+  2
+]`
+
+  t.is(stringify(parse(content), null, 2), content)
+})
+
 test('render explicit BlankLine tokens between comments', t => {
   const comments = [
     {
