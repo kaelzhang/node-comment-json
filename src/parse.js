@@ -358,7 +358,13 @@ const parse_object = () => {
     next()
     parse_comments(PREFIX_AFTER_COLON)
 
-    obj[name] = transform(name, walk())
+    // Assigning to `__proto__` would change the prototype
+    Object.defineProperty(obj, name, {
+      value: transform(name, walk()),
+      writable: true,
+      enumerable: true,
+      configurable: true
+    })
     parse_comments()
   }
 
