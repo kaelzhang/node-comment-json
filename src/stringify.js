@@ -329,6 +329,22 @@ const object_stringify = (value, gap) => {
   + CURLY_BRACKET_CLOSE
 }
 
+const {toString} = Object.prototype
+const PRIMITIVE_OBJECT_TYPES = [
+  '[object Number]',
+  '[object String]',
+  '[object Boolean]'
+]
+
+const is_primitive_object = subject => {
+  if (typeof subject !== 'object') {
+    return false
+  }
+
+  const str = toString.call(subject)
+  return PRIMITIVE_OBJECT_TYPES.includes(str)
+}
+
 // @param {string} key
 // @param {Object} holder
 // @param {function()|Array} replacer
@@ -346,6 +362,10 @@ function stringify (key, holder, gap) {
   // obtain a replacement value.
   if (typeof replacer === 'function') {
     value = replacer.call(holder, key, value)
+  }
+
+  if (is_primitive_object(value)) {
+    value = value.valueOf()
   }
 
   switch (typeof value) {
@@ -388,22 +408,6 @@ const get_indent = space => typeof space === 'string'
   : typeof space === 'number'
     ? SPACE.repeat(space)
     : EMPTY
-
-const {toString} = Object.prototype
-const PRIMITIVE_OBJECT_TYPES = [
-  '[object Number]',
-  '[object String]',
-  '[object Boolean]'
-]
-
-const is_primitive_object = subject => {
-  if (typeof subject !== 'object') {
-    return false
-  }
-
-  const str = toString.call(subject)
-  return PRIMITIVE_OBJECT_TYPES.includes(str)
-}
 
 const normalize_blank_lines = str =>
   typeof str === 'string'
