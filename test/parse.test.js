@@ -570,3 +570,18 @@ test('parse({ no_comments: true, no_blank_lines: true }) should remove both', t 
 
   t.deepEqual(parsed, {a: 1})
 })
+
+test('should keep `__proto__` as a normal property', t => {
+  const code = `{
+  // comment
+  "__proto__": {
+    "a": 1
+  }
+}`
+  const parsed = parser.parse(code)
+
+  t.is(Object.getPrototypeOf(parsed), Object.prototype)
+  t.deepEqual(Object.keys(parsed), ['__proto__'])
+  t.is(parsed.a, undefined)
+  t.is(parser.stringify(parsed, null, 2), code)
+})
