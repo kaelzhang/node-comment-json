@@ -1,5 +1,5 @@
 // eslint-disable-next-line import/no-unresolved
-const test = require('ava')
+const {default: test} = require('ava')
 
 const {parse, stringify, assign} = require('..')
 
@@ -127,7 +127,8 @@ test('#26: non-property comments', t => {
         {},
         parsed,
       ),
-      null, 2
+      null,
+      2
     ),
     str,
     'should assign non-property comments if no keys'
@@ -142,7 +143,8 @@ test('#26: non-property comments', t => {
         parsed,
         []
       ),
-      null, 2
+      null,
+      2
     ),
     `// before all
 {
@@ -166,4 +168,26 @@ test('#26: non-property comments', t => {
   // a
   "a": 1
 }`)
+})
+
+test('assign: should keep `__proto__` as a normal property', t => {
+  const code = `{
+  // comment
+  "__proto__": {
+    "admin": true
+  }
+}`
+  const parsed = parse(code)
+  const target = assign({}, parsed)
+
+  t.is(Object.getPrototypeOf(target), Object.prototype)
+  t.deepEqual(Object.keys(target), ['__proto__'])
+  t.is(target.admin, undefined)
+  t.is(stringify(target, null, 2), code)
+
+  const picked = assign({}, parsed, ['__proto__'])
+  t.is(Object.getPrototypeOf(picked), Object.prototype)
+  t.deepEqual(Object.keys(picked), ['__proto__'])
+  t.is(picked.admin, undefined)
+  t.is(stringify(picked, null, 2), code)
 })

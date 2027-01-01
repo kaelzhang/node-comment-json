@@ -1,5 +1,5 @@
 // eslint-disable-next-line import/no-unresolved
-const test = require('ava')
+const {default: test} = require('ava')
 
 const {parse, stringify, moveComments} = require('..')
 
@@ -33,9 +33,7 @@ test('moveComments: should use source as target when target is not provided', t 
   }`)
 
   // Call moveComments without target parameter
-  moveComments(source, null,
-    {where: 'after', key: 'foo'},
-    {where: 'before', key: 'foo'}
+  moveComments(source, null, {where: 'after', key: 'foo'}, {where: 'before', key: 'foo'}
   )
 
   const result = stringify(source, null, 2)
@@ -49,9 +47,7 @@ test('moveComments: should use source as target when target is undefined', t => 
   }`)
 
   // Call moveComments with undefined target
-  moveComments(source, undefined,
-    {where: 'after', key: 'foo'},
-    {where: 'before', key: 'foo'}
+  moveComments(source, undefined, {where: 'after', key: 'foo'}, {where: 'before', key: 'foo'}
   )
 
   const result = stringify(source, null, 2)
@@ -65,9 +61,7 @@ test('moveComments: should return early if target is not an object after assignm
   }`)
 
   // This should return early and not throw
-  moveComments(source, 'not an object',
-    {where: 'after-value', key: 'foo'},
-    {where: 'before', key: 'foo'}
+  moveComments(source, 'not an object', {where: 'after-value', key: 'foo'}, {where: 'before', key: 'foo'}
   )
 
   // Source should be unchanged
@@ -81,9 +75,7 @@ test('moveComments: should return early if target is null', t => {
   }`)
 
   // This should return early and not throw
-  moveComments(source, null,
-    {where: 'after', key: 'foo'},
-    {where: 'before', key: 'foo'}
+  moveComments(source, null, {where: 'after', key: 'foo'}, {where: 'before', key: 'foo'}
   )
 
   // Source should have moved comments (because target defaults to source)
@@ -96,9 +88,7 @@ test('moveComments: should return early if source does not have the from propert
   const target = {bar: 2}
 
   // Try to move non-existent comment
-  moveComments(source, target,
-    {where: 'after', key: 'foo'},
-    {where: 'before', key: 'bar'}
+  moveComments(source, target, {where: 'after', key: 'foo'}, {where: 'before', key: 'bar'}
   )
 
   // Target should be unchanged
@@ -115,10 +105,7 @@ test('moveComments: should move comments and override existing ones when overrid
     "bar": 2
   }`)
 
-  moveComments(source, target,
-    {where: 'after', key: 'foo'},
-    {where: 'before', key: 'bar'},
-    true // override = true
+  moveComments(source, target, {where: 'after', key: 'foo'}, {where: 'before', key: 'bar'}, true // override = true
   )
 
   const result = stringify(target, null, 2)
@@ -133,9 +120,7 @@ test('moveComments: should move comments to empty target location', t => {
 
   const target = {bar: 2}
 
-  moveComments(source, target,
-    {where: 'after', key: 'foo'},
-    {where: 'before', key: 'bar'}
+  moveComments(source, target, {where: 'after', key: 'foo'}, {where: 'before', key: 'bar'}
   )
 
   const result = stringify(target, null, 2)
@@ -152,10 +137,7 @@ test('moveComments: should append comments when target has existing comments and
     "bar": 2
   }`)
 
-  moveComments(source, target,
-    {where: 'after', key: 'foo'},
-    {where: 'before', key: 'bar'},
-    false // override = false (default)
+  moveComments(source, target, {where: 'after', key: 'foo'}, {where: 'before', key: 'bar'}, false // override = false (default)
   )
 
   const result = stringify(target, null, 2)
@@ -171,9 +153,7 @@ test('moveComments: should handle non-property comments (before-all)', t => {
 
   const target = {bar: 2}
 
-  moveComments(source, target,
-    {where: 'before-all'},
-    {where: 'after-all'}
+  moveComments(source, target, {where: 'before-all'}, {where: 'after-all'}
   )
 
   const result = stringify(target, null, 2)
@@ -185,9 +165,7 @@ test('moveComments: should handle property-specific comments with keys', t => {
     "foo" /* after-prop */: 1
   }`)
 
-  moveComments(source, source,
-    {where: 'after-prop', key: 'foo'},
-    {where: 'before', key: 'foo'}
+  moveComments(source, source, {where: 'after-prop', key: 'foo'}, {where: 'before', key: 'foo'}
   )
 
   const result = stringify(source, null, 2)
@@ -208,9 +186,7 @@ test('moveComments: should handle case where target_comments is null/undefined',
     configurable: true
   })
 
-  moveComments(source, target,
-    {where: 'after', key: 'foo'},
-    {where: 'before', key: 'bar'}
+  moveComments(source, target, {where: 'after', key: 'foo'}, {where: 'before', key: 'bar'}
   )
 
   // Should not throw error even if target_comments is null
@@ -225,9 +201,7 @@ test('moveComments: should delete source comment after moving', t => {
 
   const target = {bar: 2}
 
-  moveComments(source, target,
-    {where: 'after', key: 'foo'},
-    {where: 'before', key: 'bar'}
+  moveComments(source, target, {where: 'after', key: 'foo'}, {where: 'before', key: 'bar'}
   )
 
   // Source should no longer have the comment
@@ -244,9 +218,7 @@ test('moveComments: should work with different comment types', t => {
     "foo": /* block comment */ 1
   }`)
 
-  moveComments(source, source,
-    {where: 'after-prop', key: 'foo'},
-    {where: 'after', key: 'foo'}
+  moveComments(source, source, {where: 'after-prop', key: 'foo'}, {where: 'after', key: 'foo'}
   )
 
   const result = stringify(source, null, 2)

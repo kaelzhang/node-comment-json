@@ -30,6 +30,7 @@ const {
 
   is_object,
   define,
+  set_property,
   set_raw_string_literal,
   assign_non_prop_comments
 } = require('./common')
@@ -241,7 +242,17 @@ const assign_comments = prefix => {
     return
   }
 
-  define(comments_host, symbolFor(prefix), unassigned_comments)
+  const symbol = symbolFor(prefix)
+
+  // After a trailing comma, the comments before the closing bracket share
+  //   `after:<last>` with the ones after the comma, so they are added to them
+  define(
+    comments_host,
+    symbol,
+    Object.hasOwn(comments_host, symbol)
+      ? comments_host[symbol].concat(unassigned_comments)
+      : unassigned_comments
+  )
 
   unassigned_comments = null
 }
@@ -358,7 +369,8 @@ const parse_object = () => {
     next()
     parse_comments(PREFIX_AFTER_COLON)
 
-    obj[name] = transform(name, walk())
+    // Assigning to `__proto__` would change the prototype
+    set_property(obj, name, transform(name, walk()))
     parse_comments()
   }
 
