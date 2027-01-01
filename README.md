@@ -24,6 +24,7 @@ The usage of `comment-json` is exactly the same as the vanilla [`JSON`](https://
 
 ## Table of Contents
 
+- [What's New in 6.0](#whats-new-in-60)
 - [Why](#why) and [How](#how)
 - [Usage and examples](#usage)
 - API reference
@@ -34,7 +35,20 @@ The usage of `comment-json` is exactly the same as the vanilla [`JSON`](https://
   - [removeComments](#removecommentstarget-object-location-object)
   - [removeBlankLines](#removeblanklinestarget-object-location-object)
   - [CommentArray](#commentarray)
+  - [CommentNull](#special-cases)
 - [Change Logs](https://github.com/kaelzhang/node-comment-json/releases)
+
+## What's New in 6.0
+
+- **No more `esprima` dependency**: Replaced the unmaintained `esprima` JavaScript lexer with a purpose-built, zero-parser-dependency RFC 8259 + JSONC tokenizer (`src/tokenize.js`) inspired by V8's `json-parser` and `yyjson` (ASCII classification lookup table + fast-path slice scanning).
+- **2x+ faster parsing**: End-to-end parsing of large JSON files (~500 KB) is over **2x faster** than the previous `esprima`-based implementation.
+- **Strict RFC 8259 character & grammar compliance**:
+  - Natively supports raw `U+2028` / `U+2029` inside strings, embedded `\u0000`, and lone UTF-16 surrogates identically to native `JSON.parse()`.
+  - Strictly rejects all unescaped control characters (`U+0000`–`U+001F`), non-RFC escapes (`\xNN`, `\'`, `\0`), non-RFC whitespace (BOM, NBSP), and invalid numbers (`01`, `.5`, `1.`, `0x10`, `- 1`).
+- **Hardened iterative parser**:
+  - Explicit-stack iterative parsing prevents call-stack overflow DoS on deeply nested inputs (tested with 10,000+ nested levels).
+  - Fully reentrant per-invocation parser state (calling `parse()` inside a `reviver` no longer corrupts outer state).
+- **`CommentNull` for top-level `null`**: Top-level `null` now preserves comments just like other primitives while `JSON.stringify()` and `stringify()` still serialize it back to `null` (Breaking Change: pass `no_comments: true` if you want primitive `null`).
 
 ## Why?
 
