@@ -424,15 +424,21 @@ parsed[Symbol.for('after-all')] = [{
 }]
 ```
 
-But there is one exception:
+For `null`, `comment-json` returns an instance of `CommentNull` so that top-level comments are preserved while both `JSON.stringify()` and `comment-json`'s `stringify()` serialize it back to `null`:
 
 ```js
-const parsed = parse(`
-// comment
-null
-`)
+const {parse, stringify, CommentNull} = require('comment-json')
 
-console.log(parsed === null) // true
+const parsed = parse(`// comment
+null`)
+
+console.log(parsed instanceof CommentNull) // true
+console.log(parsed.valueOf())              // null
+console.log(JSON.stringify(parsed))        // "null"
+console.log(stringify(parsed, null, 2))    // "// comment\nnull"
+
+// Pass `no_comments: true` to get the primitive `null`
+console.log(parse('// comment\nnull', null, true) === null) // true
 ```
 
 ## stringify()

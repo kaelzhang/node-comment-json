@@ -1,6 +1,7 @@
 const {parse, tokenize} = require('./parse')
 const stringify = require('./stringify')
 const {CommentArray} = require('./array')
+const {CommentNull} = require('./null')
 const {
   PREFIX_BEFORE,
   PREFIX_AFTER_PROP,
@@ -32,6 +33,7 @@ module.exports = {
   tokenize,
 
   CommentArray,
+  CommentNull,
   assign,
   moveComments,
   removeComments,

@@ -7,6 +7,10 @@ const {
 } = require('./array')
 
 const {
+  CommentNull
+} = require('./null')
+
+const {
   PREFIX_BEFORE,
   PREFIX_AFTER_PROP,
   PREFIX_AFTER_COLON,
@@ -674,8 +678,10 @@ const parse = (code, rev, options) => {
 
   // We should run reviver before the checks below,
   // otherwise the comment info will be lost
-  if (!no_comments && result !== null) {
-    if (!is_object(result)) {
+  if (!no_comments) {
+    if (result === null) {
+      result = new CommentNull()
+    } else if (!is_object(result)) {
       // 1 -> new Number(1)
       // true -> new Boolean(1)
       // "foo" -> new String("foo")

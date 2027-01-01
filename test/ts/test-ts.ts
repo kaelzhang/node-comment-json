@@ -4,6 +4,7 @@ import {
   tokenize,
 
   CommentArray,
+  CommentNull,
   CommentObject,
   assign,
   moveComments,
@@ -170,5 +171,16 @@ moveComments(moveCommentsTest, moveCommentsTest, validPosition, validNonPropPosi
 removeComments(removeTest, validPosition)
 removeBlankLines(removeBlankLinesTest, validPosition)
 removeBlankLines(removeBlankLinesTest)
+
+// Test CommentNull
+const parsedNull = parse('// null comment\nnull')
+if (!(parsedNull instanceof CommentNull)) {
+  throw new Error('CommentNull instanceof')
+}
+assert(parsedNull.valueOf() === null, 'CommentNull valueOf')
+assert(parsedNull.toJSON() === null, 'CommentNull toJSON')
+assert(JSON.stringify(parsedNull) === 'null', 'CommentNull JSON.stringify')
+assert(stringify(parsedNull, null, 2) === '// null comment\nnull', 'CommentNull stringify')
+assert(parse('// null comment\nnull', null, true) === null, 'parse null with no_comments')
 
 console.log('All TypeScript tests passed!')

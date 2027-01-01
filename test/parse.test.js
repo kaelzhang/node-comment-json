@@ -444,7 +444,27 @@ test('reviver', t => {
 })
 
 test('special: null', t => {
-  t.is(parser.parse(`// abc\nnull`), null)
+  const result = parser.parse('// abc\nnull')
+
+  t.true(result instanceof parser.CommentNull)
+  t.is(result.valueOf(), null)
+  t.is(String(result), 'null')
+  t.is(result[Symbol.for('before-all')][0].value, ' abc')
+  t.is(JSON.stringify(result), 'null')
+  t.is(parser.stringify(result), 'null')
+  t.is(parser.stringify(result, null, 2), '// abc\nnull')
+  t.is(
+    parser.stringify({a: result}, null, 2),
+    '{\n  "a": null\n}'
+  )
+
+  // with reviver
+  const result2 = parser.parse('// abc\nnull', (k, v) => v)
+  t.true(result2 instanceof parser.CommentNull)
+  t.is(result2[Symbol.for('before-all')][0].value, ' abc')
+
+  // with no_comments: true
+  t.is(parser.parse('// abc\nnull', null, true), null)
 })
 
 test('special: 1', t => {

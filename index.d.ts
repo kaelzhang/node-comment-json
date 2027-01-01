@@ -49,10 +49,18 @@ export class CommentArray<TValue> extends Array<TValue> {
   [commentSymbol]: CommentToken[]
 }
 
+export class CommentNull {
+  [commentSymbol]: CommentToken[]
+  toJSON(): null
+  valueOf(): null
+  toString(): string
+}
+
 export type CommentJSONValue = number
   | string
   | null
   | boolean
+  | CommentNull
   | CommentArray<CommentJSONValue>
   | CommentObject
 
