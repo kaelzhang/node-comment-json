@@ -151,7 +151,7 @@ OLD_CASES.forEach(name => {
 
     test(`${name}, space: ${s} (${space}): ${filename}`, t => {
       const file = resolve(filename)
-      const content = fs.readFileSync(file).toString().trim()
+      const content = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n').trim()
       const parsed = parse(content)
 
       const str = stringify(parsed, null, space)
@@ -163,7 +163,7 @@ OLD_CASES.forEach(name => {
 
 test('bun-derived fixture should round-trip with preserved blank lines', t => {
   const file = resolve('bun-derived-2.json')
-  const content = fs.readFileSync(file).toString().trim()
+  const content = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n').trim()
 
   t.is(stringify(parse(content), null, 2), content)
 })
