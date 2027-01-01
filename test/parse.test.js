@@ -599,6 +599,21 @@ test('parse({ no_comments: true, no_blank_lines: true }) should remove both', t 
   t.deepEqual(parsed, {a: 1})
 })
 
+for (const code of [
+  '{"a":}',
+  '{"a":,"b":1}',
+  '[,]',
+  '[1,,2]',
+  '[-]'
+]) {
+  test(`missing value: ${code}`, t => {
+    t.throws(() => JSON.parse(code), {instanceOf: SyntaxError})
+    t.throws(() => parser.parse(code), {
+      instanceOf: SyntaxError,
+      message: /^Unexpected token/
+    })
+  })
+}
 test('should keep `__proto__` as a normal property', t => {
   const code = `{
   // comment

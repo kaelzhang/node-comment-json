@@ -494,8 +494,7 @@ function walk () {
       }
     }
   default:
-    // => unexpected token
-    return {}
+    unexpected()
   }
 }
 
