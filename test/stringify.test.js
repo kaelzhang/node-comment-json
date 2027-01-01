@@ -623,3 +623,129 @@ test('should apply replacer to top-level boxed primitive', t => {
     '2 // comment'
   )
 })
+
+test('stringify returns undefined when top-level replacer or toJSON returns undefined', t => {
+  t.is(stringify({a: 1}, () => undefined, 2), undefined)
+  t.is(stringify(parse('1 // c'), () => undefined, 2), undefined)
+  t.is(stringify(parse('// h\nnull // t'), () => undefined, 2), undefined)
+  t.is(stringify({toJSON () { return undefined }}, null, 2), undefined)
+})
+
+test('stringify is reentrant and exception-safe (no global state leakage)', t => {
+  const obj = {
+    a: {
+      toJSON () {
+        stringify({x: 1}, null, 4)
+        return 1
+      }
+    },
+    b: {c: 2}
+  }
+  t.is(
+    stringify(obj, (k, v) => k === 'c' ? 99 : v, 2),
+    '{\n  "a": 1,\n  "b": {\n    "c": 99\n  }\n}'
+  )
+
+  const bad = {
+    toJSON () {
+      throw new Error('boom')
+    }
+  }
+  const obj2 = {
+    a: {
+      toJSON () {
+        try {
+          stringify(bad, (k, v) => k === 'c' ? 'LEAKED' : v, 6)
+        } catch (e) {
+          // ignore
+        }
+        return 1
+      }
+    },
+    b: {c: 2}
+  }
+  t.is(
+    stringify(obj2, null, 2),
+    '{\n  "a": 1,\n  "b": {\n    "c": 2\n  }\n}'
+  )
+})
+
+test('stringify normalizes array replacer per ECMA-262 PropertyList', t => {
+  t.is(stringify({1: 'a', 2: 'b'}, [1], 2), '{\n  "1": "a"\n}')
+  // eslint-disable-next-line no-new-wrappers
+  t.is(stringify({1: 'a'}, [new Number(1)], 2), '{\n  "1": "a"\n}')
+  t.is(stringify({true: 1, null: 2}, [true, null, {}], 2), '{}')
+  t.is(stringify({a: 1}, ['a', 'a'], 2), '{\n  "a": 1\n}')
+  const sym = Symbol('a')
+  t.is(stringify({[sym]: 1}, [sym], 2), '{}')
+})
+
+test('stringify aligns BigInt, circular references, function toJSON, and deep nesting', t => {
+  t.throws(() => stringify({a: 1n}, null, 2), {instanceOf: TypeError})
+  t.throws(() => stringify([1n], null, 2), {instanceOf: TypeError})
+  // eslint-disable-next-line no-new-object
+  t.throws(() => stringify(new Object(1n), null, 2), {instanceOf: TypeError})
+
+  const cyclic = {}
+  cyclic.self = cyclic
+  t.throws(() => stringify(cyclic, null, 2), {
+    instanceOf: TypeError,
+    message: /circular/i
+  })
+
+  const fn = () => {}
+  fn.toJSON = () => 42
+  t.is(stringify(fn, null, 2), '42')
+
+  // Deeply nested structures do not overflow the call stack
+  const depth = 5000
+  const deep = parse(`${'['.repeat(depth)}1${']'.repeat(depth)}`, null, true)
+  const out = stringify(deep, null, 2)
+  t.true(out.startsWith('['))
+  t.true(out.endsWith(']'))
+})
+
+test('stringify normalizes space parameter per ECMA-262', t => {
+  t.is(stringify({a: 1}, null, - 1), '{"a":1}')
+  t.is(stringify({a: 1}, null, Infinity), JSON.stringify({a: 1}, null, Infinity))
+  t.is(stringify({a: 1}, null, 20), JSON.stringify({a: 1}, null, 20))
+  t.is(
+    stringify({a: 1}, null, '123456789012345'),
+    JSON.stringify({a: 1}, null, '123456789012345')
+  )
+  // eslint-disable-next-line no-new-wrappers
+  t.is(stringify(parse('{\n  // c\n  "a": 1\n}'), null, new Number(2)), '{\n  // c\n  "a": 1\n}')
+  // eslint-disable-next-line no-new-wrappers
+  t.is(stringify(parse('{\n  // c\n  "a": 1\n}'), null, new String('  ')), '{\n  // c\n  "a": 1\n}')
+})
+
+test('stringify fixes after-colon indent, trailing after-value comments, array key type, and tag spoofing', t => {
+  const afterColon = '{\n  "a": // comment\n  1\n}'
+  t.is(stringify(parse(afterColon), null, 2), afterColon)
+
+  const afterColonNested = '{\n  "a": // comment\n  {\n    "b": 1\n  }\n}'
+  t.is(stringify(parse(afterColonNested), null, 2), afterColonNested)
+
+  const afterColonBlank = '{\n  "a":\n\n  1\n}'
+  t.is(stringify(parse(afterColonBlank), null, 2), afterColonBlank)
+
+  // Trailing after-value line comment after deleting the following key
+  const o = parse('{\n  "a": 1 // av\n  ,\n  "b": 2\n}')
+  delete o.b
+  t.is(stringify(o, null, 2), '{\n  "a": 1 // av\n}')
+
+  // Array replacer receives string index like native JSON.stringify
+  t.is(stringify([10], (k, v) => k === '0' ? 99 : v, 2), '[\n  99\n]')
+
+  // Symbol.toStringTag spoofing does not trick primitive unboxing
+  t.is(
+    stringify({[Symbol.toStringTag]: 'Number', valueOf () { return 42 }, a: 1}, null, 2),
+    '{\n  "a": 1\n}'
+  )
+
+  // after-all preserves trailing whitespace inside comment text
+  t.is(stringify(parse('{\n  "a": 1\n}\n// trailing   '), null, 2), '{\n  "a": 1\n}\n// trailing   ')
+
+  // Top-level string preserves raw string literal
+  t.is(stringify(parse('"\\u00A0"'), null, 2), '"\\u00A0"')
+})

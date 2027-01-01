@@ -16,10 +16,12 @@ const {
   EMPTY,
 
   UNDEFINED,
+  TOP_LEVEL_RAW_KEY,
 
   is_string,
   is_object,
 
+  read_comment_slots,
   get_raw_string_literal,
   is_raw_json
 } = require('./common')
@@ -28,8 +30,12 @@ const {
 const SPACE = ' '
 const LF = '\n'
 const STR_NULL = 'null'
+const EMPTY_COMMENTS = []
 
-// Symbol tags
+const FRAME_OBJECT = 0
+const FRAME_ARRAY = 1
+
+// Symbol tag builders
 const BEFORE = prop => `${PREFIX_BEFORE}:${prop}`
 const AFTER_PROP = prop => `${PREFIX_AFTER_PROP}:${prop}`
 const AFTER_COLON = prop => `${PREFIX_AFTER_COLON}:${prop}`
@@ -40,6 +46,7 @@ const quote = JSON.stringify
 const comment_stringify = (value, line) => line
   ? `//${value}`
   : `/*${value}*/`
+
 // `line_breaks` line breaks, then `gap` to indent the line after them. A
 //   blank line between them stays empty: indenting it would only leave
 //   trailing whitespace behind.
@@ -47,7 +54,126 @@ const repeat_line_breaks = (line_breaks, gap) => line_breaks > 0
   ? LF.repeat(line_breaks - 1) + LF + gap
   : EMPTY
 
-const comments_of = (host, symbol_tag) => host[Symbol.for(symbol_tag)] || []
+const slots_of = (slots, tag) => slots
+  ? slots.get(tag) || EMPTY_COMMENTS
+  : EMPTY_COMMENTS
+
+// Internal-slot brand checks for boxed primitives (immune to Symbol.toStringTag
+// spoofing and cross-realm safe).
+const number_value_of = Number.prototype.valueOf
+const string_value_of = String.prototype.valueOf
+const boolean_value_of = Boolean.prototype.valueOf
+const bigint_value_of = typeof BigInt === 'function'
+  ? BigInt.prototype.valueOf
+  // istanbul ignore next
+  : null
+
+const is_boxed_number = subject => {
+  try {
+    number_value_of.call(subject)
+    return true
+  } catch (e) {
+    return false
+  }
+}
+
+const is_boxed_string = subject => {
+  try {
+    string_value_of.call(subject)
+    return true
+  } catch (e) {
+    return false
+  }
+}
+
+const is_boxed_boolean = subject => {
+  try {
+    boolean_value_of.call(subject)
+    return true
+  } catch (e) {
+    return false
+  }
+}
+
+const is_boxed_bigint = subject => {
+  if (!bigint_value_of) {
+    return false
+  }
+  try {
+    bigint_value_of.call(subject)
+    return true
+  } catch (e) {
+    return false
+  }
+}
+
+const unbox_primitive = value => {
+  if (!is_object(value)) {
+    return value
+  }
+  if (is_boxed_number(value)) {
+    return Number(value)
+  }
+  if (is_boxed_string(value)) {
+    return String(value)
+  }
+  if (is_boxed_boolean(value)) {
+    return boolean_value_of.call(value)
+  }
+  if (is_boxed_bigint(value)) {
+    return bigint_value_of.call(value)
+  }
+  return value
+}
+
+// Normalize `space` per ECMA-262 JSON.stringify steps 5-7
+const get_indent = space => {
+  let s = space
+  if (is_object(s)) {
+    if (is_boxed_number(s)) {
+      s = Number(s)
+    } else if (is_boxed_string(s)) {
+      s = String(s)
+    }
+  }
+
+  if (typeof s === 'number') {
+    const count = Math.min(10, Math.floor(s))
+    return count > 0 ? SPACE.repeat(count) : EMPTY
+  }
+
+  if (typeof s === 'string') {
+    return s.slice(0, 10)
+  }
+
+  return EMPTY
+}
+
+// Normalize array `replacer` to deduplicated PropertyList per ECMA-262 §25.5.2
+const normalize_property_list = replacer => {
+  const seen = new Set()
+  const list = []
+
+  for (let i = 0; i < replacer.length; i ++) {
+    const item = replacer[i]
+    let str = null
+
+    if (typeof item === 'string') {
+      str = item
+    } else if (typeof item === 'number') {
+      str = String(item)
+    } else if (is_object(item) && (is_boxed_string(item) || is_boxed_number(item))) {
+      str = String(item)
+    }
+
+    if (str !== null && !seen.has(str)) {
+      seen.add(str)
+      list.push(str)
+    }
+  }
+
+  return list
+}
 
 // Renders the comment tokens of one place in the output. Returns the text of
 //   the comments, and how many line breaks end the place, which the caller
@@ -103,28 +229,21 @@ const render_comments = (comments, deeper_gap, display_block, at_start) => {
   }
 }
 
-// display_block `boolean` whether the
-//   WHOLE block of comments is always a block group
-const process_comments = (host, symbol_tag, deeper_gap, display_block) => {
+const process_comments = (comments, deeper_gap, display_block, at_start) => {
+  if (!comments.length) {
+    return EMPTY
+  }
+
   const {
     text,
     line_breaks
-  } = render_comments(
-    comments_of(host, symbol_tag),
-    deeper_gap,
-    display_block,
-    // The first comment at the very beginning of the source.
-    symbol_tag === PREFIX_BEFORE_ALL && deeper_gap === EMPTY
-  )
+  } = render_comments(comments, deeper_gap, display_block, at_start)
 
   return text + repeat_line_breaks(line_breaks, deeper_gap)
 }
 
 // Renders the comments of a place that a line break ends, such as the one
-//   between two items. Every token parse() put in the slots that meet at the
-//   place is given at once, so the blank lines and comments among them keep
-//   their order and their line breaks. `next_gap` indents the line that
-//   follows the place.
+//   between two items.
 const process_place = (comments, deeper_gap, next_gap) => {
   const {
     text,
@@ -134,16 +253,12 @@ const process_place = (comments, deeper_gap, next_gap) => {
   return text + repeat_line_breaks(Math.max(1, line_breaks), next_gap)
 }
 
-let replacer = null
-let indent = EMPTY
+const stringify_string = (holder, key, value, original) => {
+  let raw = get_raw_string_literal(holder, key)
+  if (!is_string(raw) && key === EMPTY && is_object(original)) {
+    raw = get_raw_string_literal(original, TOP_LEVEL_RAW_KEY)
+  }
 
-const clean = () => {
-  replacer = null
-  indent = EMPTY
-}
-
-const stringify_string = (holder, key, value) => {
-  const raw = get_raw_string_literal(holder, key)
   if (is_string(raw)) {
     try {
       if (JSON.parse(raw) === value) {
@@ -157,212 +272,272 @@ const stringify_string = (holder, key, value) => {
   return quote(value)
 }
 
-// | deeper_gap   |
-// | gap | indent |
-//       [
-//                "foo",
-//                "bar"
-//       ]
-const array_stringify = (value, gap) => {
-  const deeper_gap = gap + indent
+class Stringifier {
+  constructor (replacer, indent) {
+    this.replacer_fn = typeof replacer === 'function' ? replacer : null
+    this.property_list = Array.isArray(replacer)
+      ? normalize_property_list(replacer)
+      : null
+    this.indent = indent
+    this.ancestors = new Set()
+  }
 
-  const {length} = value
+  resolve (key, holder) {
+    let value = holder[key]
+    const original = value
 
-  // From the item to before close
-  let inside = EMPTY
-
-  // The comments of the place before the next item: those at the start of
-  //   the array, then those after each comma
-  let comments = comments_of(value, PREFIX_BEFORE)
-
-  // Never use Array.prototype.forEach,
-  // that we should iterate all items
-  for (let i = 0; i < length; i ++) {
-    if (i !== 0) {
-      inside += COMMA
+    // ECMA-262 SerializeJSONProperty step 2: toJSON
+    if (
+      (is_object(value) || typeof value === 'function' || typeof value === 'bigint')
+      && typeof value.toJSON === 'function'
+    ) {
+      value = value.toJSON(key)
     }
 
-    inside += process_place(
-      comments.concat(comments_of(value, BEFORE(i))),
+    // Step 3: ReplacerFunction
+    if (this.replacer_fn) {
+      value = this.replacer_fn.call(holder, key, value)
+    }
+
+    // Step 4: Unbox primitive objects via true internal slots
+    value = unbox_primitive(value)
+
+    switch (typeof value) {
+    case 'string':
+      return {
+        done: true,
+        result: stringify_string(holder, key, value, original)
+      }
+
+    case 'number':
+      return {
+        done: true,
+        result: Number.isFinite(value) ? String(value) : STR_NULL
+      }
+
+    case 'boolean':
+      return {
+        done: true,
+        result: String(value)
+      }
+
+    case 'bigint':
+      throw new TypeError('Do not know how to serialize a BigInt')
+
+    case 'object':
+      if (value === null) {
+        return {
+          done: true,
+          result: STR_NULL
+        }
+      }
+
+      if (is_raw_json(value)) {
+        return {
+          done: true,
+          result: value.rawJSON
+        }
+      }
+
+      return {
+        done: false,
+        container: value
+      }
+
+    default:
+      return {
+        done: true,
+        result: UNDEFINED
+      }
+    }
+  }
+
+  create_frame (container, gap) {
+    if (this.ancestors.has(container)) {
+      throw new TypeError('Converting circular structure to JSON')
+    }
+
+    this.ancestors.add(container)
+    const slots = read_comment_slots(container)
+    const deeper_gap = gap + this.indent
+
+    if (Array.isArray(container)) {
+      return {
+        kind: FRAME_ARRAY,
+        container,
+        slots,
+        gap,
+        deeper_gap,
+        index: 0,
+        length: container.length,
+        inside: EMPTY,
+        comments: slots_of(slots, PREFIX_BEFORE),
+        pending_after_value: EMPTY_COMMENTS
+      }
+    }
+
+    return {
+      kind: FRAME_OBJECT,
+      container,
+      slots,
+      gap,
       deeper_gap,
-      deeper_gap
-    )
-
-    // JSON.stringify([undefined])  => [null]
-    inside += stringify(i, value, deeper_gap) || STR_NULL
-
-    inside += process_comments(value, AFTER_VALUE(i), deeper_gap)
-
-    comments = comments_of(value, AFTER(i))
+      keys: this.property_list || Object.keys(container),
+      key_index: 0,
+      first: true,
+      inside: EMPTY,
+      comments: slots_of(slots, PREFIX_BEFORE),
+      pending_after_value: EMPTY_COMMENTS,
+      current_key: UNDEFINED
+    }
   }
 
-  comments = comments.concat(comments_of(value, PREFIX_AFTER))
-
-  return BRACKET_OPEN
-    + (
-      length || comments.length
-        ? inside + process_place(comments, deeper_gap, gap)
-        : EMPTY
-    )
-    + BRACKET_CLOSE
-}
-
-// | deeper_gap   |
-// | gap | indent |
-//       {
-//                "foo": 1,
-//                "bar": 2
-//       }
-const object_stringify = (value, gap) => {
-  // Due to a specification blunder in ECMAScript, typeof null is 'object',
-  // so watch out for that case.
-  if (!value) {
-    return 'null'
-  }
-
-  const deeper_gap = gap + indent
-
-  // From the first element to before close
-  let inside = EMPTY
-  let first = true
-
-  // The comments of the place before the next property: those at the start
-  //   of the object, then those after each comma
-  let comments = comments_of(value, PREFIX_BEFORE)
-
-  const keys = Array.isArray(replacer)
-    ? replacer
-    : Object.keys(value)
-
-  const iteratee = key => {
-    // Stringified value
-    const sv = stringify(key, value, deeper_gap)
-
-    // If a value is undefined, then the key-value pair should be ignored
-    if (sv === UNDEFINED) {
-      return
+  // Iterative serialization using an explicit frame stack so deeply nested
+  // structures never overflow the JS call stack.
+  run (root_value) {
+    const root_holder = {'': root_value}
+    const first = this.resolve(EMPTY, root_holder)
+    if (first.done) {
+      return first.result
     }
 
-    // The treat ment
-    if (!first) {
-      inside += COMMA
+    const frames = [this.create_frame(first.container, EMPTY)]
+    let child_result
+    let has_child = false
+
+    while (frames.length) {
+      const frame = frames[frames.length - 1]
+
+      if (has_child) {
+        has_child = false
+
+        if (frame.kind === FRAME_ARRAY) {
+          const i = frame.index
+          if (i !== 0) {
+            frame.inside += process_comments(
+              frame.pending_after_value,
+              frame.deeper_gap
+            ) + COMMA
+          }
+
+          frame.inside += process_place(
+            frame.comments.concat(slots_of(frame.slots, BEFORE(i))),
+            frame.deeper_gap,
+            frame.deeper_gap
+          )
+          frame.inside += child_result === UNDEFINED ? STR_NULL : child_result
+
+          frame.pending_after_value = slots_of(frame.slots, AFTER_VALUE(i))
+          frame.comments = slots_of(frame.slots, AFTER(i))
+          frame.index ++
+        } else {
+          const key = frame.current_key
+
+          if (child_result !== UNDEFINED) {
+            if (!frame.first) {
+              frame.inside += process_comments(
+                frame.pending_after_value,
+                frame.deeper_gap
+              ) + COMMA
+            }
+
+            frame.first = false
+
+            frame.inside += process_place(
+              frame.comments.concat(slots_of(frame.slots, BEFORE(key))),
+              frame.deeper_gap,
+              frame.deeper_gap
+            )
+
+            const after_colon = render_comments(
+              slots_of(frame.slots, AFTER_COLON(key)),
+              frame.deeper_gap,
+              false,
+              false
+            )
+            const colon_sep = after_colon.line_breaks > 0
+              ? repeat_line_breaks(after_colon.line_breaks, frame.deeper_gap)
+              : SPACE
+
+            frame.inside += quote(key)
+              + process_comments(slots_of(frame.slots, AFTER_PROP(key)), frame.deeper_gap)
+              + COLON
+              + after_colon.text
+              + colon_sep
+              + child_result
+
+            frame.pending_after_value = slots_of(frame.slots, AFTER_VALUE(key))
+            frame.comments = slots_of(frame.slots, AFTER(key))
+          }
+
+          frame.key_index ++
+        }
+      }
+
+      if (frame.kind === FRAME_ARRAY) {
+        if (frame.index < frame.length) {
+          const resolved = this.resolve(String(frame.index), frame.container)
+          if (resolved.done) {
+            child_result = resolved.result
+            has_child = true
+          } else {
+            frames.push(this.create_frame(resolved.container, frame.deeper_gap))
+          }
+          continue
+        }
+
+        const tail = frame.pending_after_value.concat(
+          frame.comments,
+          slots_of(frame.slots, PREFIX_AFTER)
+        )
+        const serialized = BRACKET_OPEN
+          + (
+            frame.length || tail.length
+              ? frame.inside + process_place(tail, frame.deeper_gap, frame.gap)
+              : EMPTY
+          )
+          + BRACKET_CLOSE
+
+        this.ancestors.delete(frame.container)
+        frames.pop()
+        child_result = serialized
+        has_child = true
+      } else {
+        if (frame.key_index < frame.keys.length) {
+          const key = frame.keys[frame.key_index]
+          frame.current_key = key
+          const resolved = this.resolve(key, frame.container)
+          if (resolved.done) {
+            child_result = resolved.result
+            has_child = true
+          } else {
+            frames.push(this.create_frame(resolved.container, frame.deeper_gap))
+          }
+          continue
+        }
+
+        const tail = frame.pending_after_value.concat(
+          frame.comments,
+          slots_of(frame.slots, PREFIX_AFTER)
+        )
+        const serialized = CURLY_BRACKET_OPEN
+          + (
+            frame.first && !tail.length
+              ? EMPTY
+              : frame.inside + process_place(tail, frame.deeper_gap, frame.gap)
+          )
+          + CURLY_BRACKET_CLOSE
+
+        this.ancestors.delete(frame.container)
+        frames.pop()
+        child_result = serialized
+        has_child = true
+      }
     }
 
-    first = false
-
-    inside += process_place(
-      comments.concat(comments_of(value, BEFORE(key))),
-      deeper_gap,
-      deeper_gap
-    )
-
-    inside += quote(key)
-    + process_comments(value, AFTER_PROP(key), deeper_gap)
-    + COLON
-    + process_comments(value, AFTER_COLON(key), deeper_gap)
-    + SPACE
-    + sv
-    + process_comments(value, AFTER_VALUE(key), deeper_gap)
-
-    comments = comments_of(value, AFTER(key))
-  }
-
-  keys.forEach(iteratee)
-
-  // if (after_comma) {
-  //   inside += COMMA
-  // }
-
-  comments = comments.concat(comments_of(value, PREFIX_AFTER))
-
-  return CURLY_BRACKET_OPEN
-  + (
-    first && !comments.length
-      ? EMPTY
-      : inside + process_place(comments, deeper_gap, gap)
-  )
-  + CURLY_BRACKET_CLOSE
-}
-
-const {toString} = Object.prototype
-const PRIMITIVE_OBJECT_TYPES = [
-  '[object Number]',
-  '[object String]',
-  '[object Boolean]'
-]
-
-const is_primitive_object = subject => {
-  if (!is_object(subject)) {
-    return false
-  }
-
-  const str = toString.call(subject)
-  return PRIMITIVE_OBJECT_TYPES.includes(str)
-}
-
-// @param {string} key
-// @param {Object} holder
-// @param {function()|Array} replacer
-// @param {string} indent
-// @param {string} gap
-function stringify (key, holder, gap) {
-  let value = holder[key]
-
-  // If the value has a toJSON method, call it to obtain a replacement value.
-  if (is_object(value) && typeof value.toJSON === 'function') {
-    value = value.toJSON(key)
-  }
-
-  // If we were called with a replacer function, then call the replacer to
-  // obtain a replacement value.
-  if (typeof replacer === 'function') {
-    value = replacer.call(holder, key, value)
-  }
-
-  if (is_primitive_object(value)) {
-    value = value.valueOf()
-  }
-
-  switch (typeof value) {
-  case 'string':
-    return stringify_string(holder, key, value)
-
-  case 'number':
-    // JSON numbers must be finite. Encode non-finite numbers as null.
-    return Number.isFinite(value) ? String(value) : STR_NULL
-
-  case 'boolean':
-  case 'null':
-
-    // If the value is a boolean or null, convert it to a string. Note:
-    // typeof null does not produce 'null'. The case is included here in
-    // the remote chance that this gets fixed someday.
-    return String(value)
-
-  // If the type is 'object', we might be dealing with an object or an array or
-  // null.
-  case 'object':
-    if (is_raw_json(value)) {
-      return value.rawJSON
-    }
-
-    return Array.isArray(value)
-      ? array_stringify(value, gap)
-      : object_stringify(value, gap)
-
-  // undefined
-  default:
-    // JSON.stringify(undefined) === undefined
-    // JSON.stringify('foo', () => undefined) === undefined
+    return child_result
   }
 }
-
-const get_indent = space => typeof space === 'string'
-  // If the space parameter is a string, it will be used as the indent string.
-  ? space
-  : typeof space === 'number'
-    ? SPACE.repeat(space)
-    : EMPTY
 
 /**
  * Converts a JavaScript value to a JavaScript Object Notation (JSON) string
@@ -370,16 +545,16 @@ const get_indent = space => typeof space === 'string'
  *
  * @param {*} value A JavaScript value, usually an object or array, to be
  *   converted.
- * @param {function|Array|null} [replacer_] A function that transforms the
+ * @param {function|Array|null} [replacer] A function that transforms the
  *   results or an array of strings and numbers that acts as an approved list
  *   for selecting the object properties that will be stringified.
  * @param {string|number} [space] Adds indentation, white space, and line
  *   break characters to the return-value JSON text to make it easier to read.
- * @returns {string} A JSON string representing the given value with comments
- *   preserved.
+ * @returns {string|undefined} A JSON string representing the given value with
+ *   comments preserved, or `undefined` if the value is not serializable.
  *
  * @example
- * const obj = parse('{"a": 1 // comment}')
+ * const obj = parse('{\n  "a": 1 // comment\n}')
  * stringify(obj, null, 2)
  * // Returns: '{\n  "a": 1 // comment\n}'
  *
@@ -391,36 +566,41 @@ const get_indent = space => typeof space === 'string'
  * // With replacer array
  * stringify(obj, ['a', 'b']) // Only include 'a' and 'b' properties
  */
-module.exports = (value, replacer_, space) => {
-  // The stringify method takes a value and an optional replacer, and an optional
-  // space parameter, and returns a JSON text. The replacer can be a function
-  // that can replace values, or an array of strings that will select the keys.
-  // A default replacer method can be provided. Use of the space parameter can
-  // produce text that is more easily readable.
+module.exports = (value, replacer, space) => {
+  const indent = get_indent(space)
 
-  // If the space parameter is a number, make an indent string containing that
-  // many spaces.
-  const indent_ = get_indent(space)
-
-  if (!indent_) {
-    return JSON.stringify(value, replacer_)
+  if (!indent) {
+    return JSON.stringify(value, replacer)
   }
 
-  // vanilla `JSON.parse` allow invalid replacer
-  if (typeof replacer_ !== 'function' && !Array.isArray(replacer_)) {
-    replacer_ = null
+  const str = new Stringifier(replacer, indent).run(value)
+
+  if (str === UNDEFINED) {
+    return UNDEFINED
   }
 
-  replacer = replacer_
-  indent = indent_
+  if (!is_object(value)) {
+    return str
+  }
 
-  const str = stringify('', {'': value}, EMPTY)
+  const root_slots = read_comment_slots(value)
+  if (!root_slots) {
+    return str
+  }
 
-  clean()
+  const before_all = process_comments(
+    slots_of(root_slots, PREFIX_BEFORE_ALL),
+    EMPTY,
+    true,
+    true
+  ).trimStart()
 
-  return is_object(value)
-    ? process_comments(value, PREFIX_BEFORE_ALL, EMPTY, true).trimLeft()
-      + str
-      + process_comments(value, PREFIX_AFTER_ALL, EMPTY).trimRight()
-    : str
+  const after_all = render_comments(
+    slots_of(root_slots, PREFIX_AFTER_ALL),
+    EMPTY,
+    false,
+    false
+  ).text
+
+  return before_all + str + after_all
 }
