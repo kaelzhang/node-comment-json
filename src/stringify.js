@@ -40,61 +40,26 @@ const quote = JSON.stringify
 const comment_stringify = (value, line) => line
   ? `//${value}`
   : `/*${value}*/`
-const repeat_line_breaks = (line_breaks, gap) => (LF + gap).repeat(line_breaks)
-const is_inline_whitespace = char => char === SPACE || char === '\t'
-const count_trailing_line_breaks = str => {
-  let i = str.length
-  let count = 0
+// `line_breaks` line breaks, then `gap` to indent the line after them. A
+//   blank line between them stays empty: indenting it would only leave
+//   trailing whitespace behind.
+const repeat_line_breaks = (line_breaks, gap) => line_breaks > 0
+  ? LF.repeat(line_breaks - 1) + LF + gap
+  : EMPTY
 
-  while (i > 0) {
-    while (i > 0 && is_inline_whitespace(str[i - 1])) {
-      i --
-    }
+const comments_of = (host, symbol_tag) => host[Symbol.for(symbol_tag)] || []
 
-    if (i === 0 || str[i - 1] !== LF) {
-      return count
-    }
-
-    i --
-    count ++
-  }
-
-  return count
-}
-
-const count_leading_line_breaks = str => {
-  let i = 0
-  let count = 0
-
-  while (i < str.length) {
-    while (i < str.length && is_inline_whitespace(str[i])) {
-      i ++
-    }
-
-    if (i === str.length || str[i] !== LF) {
-      return count
-    }
-
-    i ++
-    count ++
-  }
-
-  return count
-}
-
-// display_block `boolean` whether the
-//   WHOLE block of comments is always a block group
-const process_comments = (host, symbol_tag, deeper_gap, display_block) => {
-  const comments = host[Symbol.for(symbol_tag)]
-  if (!comments || !comments.length) {
-    return EMPTY
-  }
-
-  let str = EMPTY
+// Renders the comment tokens of one place in the output. Returns the text of
+//   the comments, and how many line breaks end the place, which the caller
+//   writes, as only the caller knows how the line after them is indented.
+// - display_block `boolean` whether what follows starts a line of its own
+// - at_start `boolean` whether the place is the very beginning of the source
+const render_comments = (comments, deeper_gap, display_block, at_start) => {
+  let text = EMPTY
   let blank_lines = 0
   let last_comment = null
 
-  comments.forEach((comment, i) => {
+  comments.forEach(comment => {
     if (comment.type === 'BlankLine') {
       blank_lines ++
       return
@@ -108,40 +73,65 @@ const process_comments = (host, symbol_tag, deeper_gap, display_block) => {
 
     const line_breaks_before = blank_lines > 0
       ? blank_lines + (inline ? 0 : 1)
-      : null
+      : 0
 
+    // A line comment runs to the end of its line, so what follows it starts
+    //   a new one, even if a comment says it is inline.
     const delimiter = line_breaks_before > 0
       ? repeat_line_breaks(line_breaks_before, deeper_gap)
-      : inline
+      : inline && !(last_comment && last_comment.type === 'LineComment')
         ? SPACE
-        // The first comment at the very beginning of the source.
-        : i === 0 && symbol_tag === PREFIX_BEFORE_ALL && deeper_gap === EMPTY
+        : at_start && !last_comment
           ? EMPTY
           : LF + deeper_gap
 
-    const is_line_comment = type === 'LineComment'
-
-    str += delimiter + comment_stringify(value, is_line_comment)
+    text += delimiter + comment_stringify(value, type === 'LineComment')
 
     blank_lines = 0
     last_comment = comment
   })
 
-  if (!last_comment) {
-    return repeat_line_breaks(blank_lines + 1, deeper_gap)
-  }
-
-  const default_line_breaks_after = display_block
-    // line comment should always end with a LF
-    || last_comment.type === 'LineComment'
-    ? 1
-    : 0
-
-  const line_breaks_after = blank_lines > 0
+  const line_breaks = blank_lines > 0
     ? blank_lines + 1
-    : default_line_breaks_after
+    : last_comment && (display_block || last_comment.type === 'LineComment')
+      ? 1
+      : 0
 
-  return str + repeat_line_breaks(line_breaks_after, deeper_gap)
+  return {
+    text,
+    line_breaks
+  }
+}
+
+// display_block `boolean` whether the
+//   WHOLE block of comments is always a block group
+const process_comments = (host, symbol_tag, deeper_gap, display_block) => {
+  const {
+    text,
+    line_breaks
+  } = render_comments(
+    comments_of(host, symbol_tag),
+    deeper_gap,
+    display_block,
+    // The first comment at the very beginning of the source.
+    symbol_tag === PREFIX_BEFORE_ALL && deeper_gap === EMPTY
+  )
+
+  return text + repeat_line_breaks(line_breaks, deeper_gap)
+}
+
+// Renders the comments of a place that a line break ends, such as the one
+//   between two items. Every token parse() put in the slots that meet at the
+//   place is given at once, so the blank lines and comments among them keep
+//   their order and their line breaks. `next_gap` indents the line that
+//   follows the place.
+const process_place = (comments, deeper_gap, next_gap) => {
+  const {
+    text,
+    line_breaks
+  } = render_comments(comments, deeper_gap, true, false)
+
+  return text + repeat_line_breaks(Math.max(1, line_breaks), next_gap)
 }
 
 let replacer = null
@@ -219,7 +209,10 @@ const array_stringify = (value, gap) => {
 
   // From the item to before close
   let inside = EMPTY
-  let after_comma = EMPTY
+
+  // The comments of the place before the next item: those at the start of
+  //   the array, then those after each comma
+  let comments = comments_of(value, PREFIX_BEFORE)
 
   // Never use Array.prototype.forEach,
   // that we should iterate all items
@@ -228,31 +221,29 @@ const array_stringify = (value, gap) => {
       inside += COMMA
     }
 
-    const before = join(
-      after_comma,
-      process_comments(value, BEFORE(i), deeper_gap),
+    inside += process_place(
+      comments.concat(comments_of(value, BEFORE(i))),
+      deeper_gap,
       deeper_gap
     )
-
-    inside += before || (LF + deeper_gap)
 
     // JSON.stringify([undefined])  => [null]
     inside += stringify(i, value, deeper_gap) || STR_NULL
 
     inside += process_comments(value, AFTER_VALUE(i), deeper_gap)
 
-    after_comma = process_comments(value, AFTER(i), deeper_gap)
+    comments = comments_of(value, AFTER(i))
   }
 
-  inside += join(
-    after_comma,
-    process_comments(value, PREFIX_AFTER, deeper_gap),
-    deeper_gap
-  )
+  comments = comments.concat(comments_of(value, PREFIX_AFTER))
 
   return BRACKET_OPEN
-   + join_content(inside, value, gap)
-   + BRACKET_CLOSE
+    + (
+      length || comments.length
+        ? inside + process_place(comments, deeper_gap, gap)
+        : EMPTY
+    )
+    + BRACKET_CLOSE
 }
 
 // | deeper_gap   |
@@ -272,8 +263,11 @@ const object_stringify = (value, gap) => {
 
   // From the first element to before close
   let inside = EMPTY
-  let after_comma = EMPTY
   let first = true
+
+  // The comments of the place before the next property: those at the start
+  //   of the object, then those after each comma
+  let comments = comments_of(value, PREFIX_BEFORE)
 
   const keys = Array.isArray(replacer)
     ? replacer
@@ -295,13 +289,11 @@ const object_stringify = (value, gap) => {
 
     first = false
 
-    const before = join(
-      after_comma,
-      process_comments(value, BEFORE(key), deeper_gap),
+    inside += process_place(
+      comments.concat(comments_of(value, BEFORE(key))),
+      deeper_gap,
       deeper_gap
     )
-
-    inside += before || (LF + deeper_gap)
 
     inside += quote(key)
     + process_comments(value, AFTER_PROP(key), deeper_gap)
@@ -311,7 +303,7 @@ const object_stringify = (value, gap) => {
     + sv
     + process_comments(value, AFTER_VALUE(key), deeper_gap)
 
-    after_comma = process_comments(value, AFTER(key), deeper_gap)
+    comments = comments_of(value, AFTER(key))
   }
 
   keys.forEach(iteratee)
@@ -320,15 +312,31 @@ const object_stringify = (value, gap) => {
   //   inside += COMMA
   // }
 
-  inside += join(
-    after_comma,
-    process_comments(value, PREFIX_AFTER, deeper_gap),
-    deeper_gap
-  )
+  comments = comments.concat(comments_of(value, PREFIX_AFTER))
 
   return CURLY_BRACKET_OPEN
-  + join_content(inside, value, gap)
+  + (
+    first && !comments.length
+      ? EMPTY
+      : inside + process_place(comments, deeper_gap, gap)
+  )
   + CURLY_BRACKET_CLOSE
+}
+
+const {toString} = Object.prototype
+const PRIMITIVE_OBJECT_TYPES = [
+  '[object Number]',
+  '[object String]',
+  '[object Boolean]'
+]
+
+const is_primitive_object = subject => {
+  if (!is_object(subject)) {
+    return false
+  }
+
+  const str = toString.call(subject)
+  return PRIMITIVE_OBJECT_TYPES.includes(str)
 }
 
 // @param {string} key
@@ -348,6 +356,10 @@ function stringify (key, holder, gap) {
   // obtain a replacement value.
   if (typeof replacer === 'function') {
     value = replacer.call(holder, key, value)
+  }
+
+  if (is_primitive_object(value)) {
+    value = value.valueOf()
   }
 
   switch (typeof value) {
@@ -390,27 +402,6 @@ const get_indent = space => typeof space === 'string'
   : typeof space === 'number'
     ? SPACE.repeat(space)
     : EMPTY
-
-const {toString} = Object.prototype
-const PRIMITIVE_OBJECT_TYPES = [
-  '[object Number]',
-  '[object String]',
-  '[object Boolean]'
-]
-
-const is_primitive_object = subject => {
-  if (typeof subject !== 'object') {
-    return false
-  }
-
-  const str = toString.call(subject)
-  return PRIMITIVE_OBJECT_TYPES.includes(str)
-}
-
-const normalize_blank_lines = str =>
-  typeof str === 'string'
-    ? str.replace(/\n[ \t]+(?=\n)/g, '\n')
-    : str
 
 /**
  * Converts a JavaScript value to a JavaScript Object Notation (JSON) string
@@ -462,17 +453,13 @@ module.exports = (value, replacer_, space) => {
   replacer = replacer_
   indent = indent_
 
-  const str = is_primitive_object(value)
-    ? JSON.stringify(value)
-    : stringify('', {'': value}, EMPTY)
+  const str = stringify('', {'': value}, EMPTY)
 
   clean()
 
-  const output = is_object(value)
+  return is_object(value)
     ? process_comments(value, PREFIX_BEFORE_ALL, EMPTY, true).trimLeft()
       + str
       + process_comments(value, PREFIX_AFTER_ALL, EMPTY).trimRight()
     : str
-
-  return normalize_blank_lines(output)
 }

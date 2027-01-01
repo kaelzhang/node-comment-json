@@ -1,33 +1,87 @@
 name: build
 
-on: [push, pull_request]
+on:
+  push:
+    branches:
+      - master
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+  pull_request:
+    branches:
+      - master
+
+permissions:
+  contents: read
 
 jobs:
   build:
-
-    runs-on: ubuntu-latest
-
+    if: ${{ github.event_name != 'push' || !github.event.deleted }}
     strategy:
       matrix:
-        # 20.x does not support JSON.rawJSON
-        node-version: [22.x, 24.x]
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node-version: [26.x]
+
+    runs-on: ${{ matrix.os }}
 
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@v7
     - name: Use Node.js ${{ matrix.node-version }}
-      uses: actions/setup-node@v5
+      uses: actions/setup-node@v7
       with:
         node-version: ${{ matrix.node-version }}
-        # cache: npm
     - name: npm install, build, lint, and test
       run: |
         npm install
         npm run build --if-present
         npm run lint
-        npm run test
+        npm test
       env:
         CI: true
-    - name: Upload coverage reports to Codecov
-      uses: codecov/codecov-action@v5
+    - name: upload to codecov
+      if: runner.os == 'Linux' && github.ref_type != 'tag'
+      uses: codecov/codecov-action@v7
       with:
         token: ${{ secrets.CODECOV_TOKEN }}
+
+  publish:
+    if: >-
+      github.repository == 'kaelzhang/node-comment-json'
+      && github.event_name == 'push' && !github.event.deleted && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+    - uses: actions/setup-node@v7
+      with:
+        node-version: '26.x'
+        registry-url: https://registry.npmjs.org
+    - name: check tag matches package.json version
+      env:
+        TAG: ${{ github.ref_name }}
+      run: |
+        node -e '
+          const {version} = require("./package.json")
+          if (process.env.TAG !== version) {
+            throw new Error(`Tag ${process.env.TAG} does not match package.json version ${version}`)
+          }
+        '
+    - name: check npm version for trusted publishing
+      run: |
+        npm_version=$(npm --version)
+        node -e '
+          const version = process.argv[1]
+          const parts = /^(\d+)\.(\d+)\.(\d+)$/.exec(version)
+          const [major, minor, patch] = parts ? parts.slice(1).map(Number) : [0, 0, 0]
+          if (major < 11 || (major === 11 && (minor < 5 || (minor === 5 && patch < 1)))) {
+            throw new Error(`Trusted publishing requires npm >= 11.5.1 (found ${version})`)
+          }
+        ' "$npm_version"
+    - run: npm install
+    - run: npm publish

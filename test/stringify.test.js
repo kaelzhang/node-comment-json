@@ -1,9 +1,9 @@
 // eslint-disable-next-line import/no-unresolved
-const test = require('ava')
+const {default: test} = require('ava')
 const {resolve} = require('test-fixture')()
 const fs = require('fs')
 
-const {parse, stringify} = require('..')
+const {parse, stringify, assign} = require('..')
 const {
   set_raw_string_literal,
   get_raw_string_literal
@@ -44,6 +44,12 @@ const SUBJECTS = [
   {
     foo: '"',
     bar: '\b'
+  },
+  {
+    // eslint-disable-next-line no-new-wrappers
+    a: new Boolean(false),
+    // eslint-disable-next-line no-new-wrappers
+    b: [new Number(1), new String('foo')]
   }
 ]
 
@@ -78,9 +84,8 @@ const each = (subjects, replacers, spaces, iterator) => {
         )
         .join(', ')
 
-        iterator(subject, replacer, space, desc,
-          // prevent title duplication
-          `${i}+${ii}+${iii}`)
+        // prevent title duplication
+        iterator(subject, replacer, space, desc, `${i}+${ii}+${iii}`)
       })
     })
   })
@@ -102,6 +107,7 @@ const run = (subjects, replacers, spaces) => {
 run(SUBJECTS, REPLACERS, SPACES)
 
 const SUBJECTS_WITH_BIGINT = [
+  // eslint-disable-next-line no-loss-of-precision
   BigInt(9007199254740993),
   9007199254740993n,
   {
@@ -257,6 +263,13 @@ test('keep line break after inline block comment', t => {
 
   /* w */
   "c": 3
+test('preserve blank lines around a comment after an inline comment', t => {
+  const content = `{
+  "a": 1, /* x */
+
+  // w
+
+  "b": 2
 }`
 
   t.is(stringify(parse(content), null, 2), content)
@@ -266,10 +279,78 @@ test('keep line break after inline block comment in arrays', t => {
   const content = `[
   1, /* x */
   // y
+test('preserve blank line before a comment after an inline line comment', t => {
+  const content = `[
+  1, // x
+
+  // w
   2
 ]`
 
   t.is(stringify(parse(content), null, 2), content)
+})
+
+test('keep a comment on its own line after an inline block comment', t => {
+  const content = `{
+  "a": 1, /* x */
+  /* w */
+  "b": 2
+}`
+
+  t.is(stringify(parse(content), null, 2), content)
+})
+
+test('keep a whitespace-only line inside a block comment', t => {
+  const content = '{\n  /*\n   * a\n   \n   */\n  "a": 1\n}'
+
+  t.is(stringify(parse(content), null, 2), content)
+})
+
+test('indent the first property after comments merged by assign', t => {
+  const obj = parse(`{
+  "x": {
+    /* c */
+  }
+}`)
+
+  assign(obj.x, parse(`{
+
+
+  "a": 1
+}`))
+
+  t.is(stringify(obj, null, 2), `{
+  "x": {
+    /* c */
+
+
+    "a": 1
+  }
+}`)
+})
+
+test('start a new line after a line comment', t => {
+  const obj = parse(`{
+  "a": 1,
+  "b": 2
+}`)
+
+  obj[Symbol.for('after:a')] = [{
+    type: 'LineComment',
+    value: ' x',
+    inline: true
+  }]
+  obj[Symbol.for('before:b')] = [{
+    type: 'BlockComment',
+    value: ' y ',
+    inline: true
+  }]
+
+  t.is(stringify(obj, null, 2), `{
+  "a": 1, // x
+  /* y */
+  "b": 2
+}`)
 })
 
 test('render explicit BlankLine tokens between comments', t => {
@@ -514,4 +595,20 @@ test('raw string literal helpers should ignore invalid host and key', t => {
 
   t.is(get_raw_string_literal(holder, 0), '"bar"')
   t.is(get_raw_string_literal(holder, '0'), '"bar"')
+})
+
+test('should stringify a parsed primitive that is used as a property', t => {
+  const parsed = parse('{"a": false}')
+  parsed.a = parse('true')
+
+  t.is(stringify(parsed, null, 2), '{\n  "a": true\n}')
+})
+
+test('should apply replacer to top-level boxed primitive', t => {
+  const parsed = parse('1 // comment')
+
+  t.is(
+    stringify(parsed, (k, v) => Number(v) + 1, 2),
+    '2 // comment'
+  )
 })

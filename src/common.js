@@ -34,6 +34,7 @@ const NON_PROP_SYMBOL_KEYS = NON_PROP_SYMBOL_PREFIXES.map(Symbol.for)
 
 const COLON = ':'
 const UNDEFINED = undefined
+const PROTO = '__proto__'
 
 const RAW_STRING_LITERALS = new WeakMap()
 
@@ -109,6 +110,20 @@ const define = (target, key, value) => Object.defineProperty(target, key, {
   configurable: true
 })
 
+const set_property = (target, key, value) => {
+  if (key === PROTO) {
+    Object.defineProperty(target, key, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true
+    })
+    return
+  }
+
+  target[key] = value
+}
+
 const copy_comments_by_kind = (
   target, source, target_key, source_key, prefix, remove_source
 ) => {
@@ -179,7 +194,7 @@ const assign = (target, source, keys) => {
       return
     }
 
-    target[key] = source[key]
+    set_property(target, key, source[key])
     copy_comments(target, source, key, key)
   })
 
@@ -276,6 +291,7 @@ module.exports = {
 
   symbol,
   define,
+  set_property,
   copy_comments,
   swap_comments,
   assign_non_prop_comments,
