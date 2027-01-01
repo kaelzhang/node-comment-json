@@ -218,11 +218,17 @@ test('moveComments: should work with different comment types', t => {
     "foo": /* block comment */ 1
   }`)
 
-  moveComments(source, source, {where: 'after-prop', key: 'foo'}, {where: 'after', key: 'foo'}
+  moveComments(
+    source,
+    source,
+    {where: 'after-colon', key: 'foo'},
+    {where: 'after', key: 'foo'}
   )
 
+  t.false(Object.hasOwn(source, Symbol.for('after-colon:foo')))
+  t.true(Object.hasOwn(source, Symbol.for('after:foo')))
   const result = stringify(source, null, 2)
-  t.true(result.includes('/* block comment */'))
+  t.is(result, '{\n  "foo": 1 /* block comment */\n}')
 })
 
 test('moveComments: integration test with multiple moves', t => {

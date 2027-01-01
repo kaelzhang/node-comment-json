@@ -1,8 +1,5 @@
-// Original from DefinitelyTyped. Thanks a million
-// Type definitions for comment-json 1.1
+// Type definitions for comment-json
 // Project: https://github.com/kaelzhang/node-comment-json
-// Definitions by: Jason Dent <https://github.com/Jason3S>
-// Definitions: https://github.com/DefinitelyTyped/DefinitelyTyped
 
 declare const commentSymbol: unique symbol
 
@@ -47,6 +44,11 @@ export type CommentSymbol = typeof commentSymbol
 
 export class CommentArray<TValue> extends Array<TValue> {
   [commentSymbol]: CommentToken[]
+  slice(start?: number, end?: number): CommentArray<TValue>
+  splice(start: number, deleteCount?: number): CommentArray<TValue>
+  splice(start: number, deleteCount: number, ...items: TValue[]): CommentArray<TValue>
+  concat(...items: ConcatArray<TValue>[]): CommentArray<TValue>
+  concat(...items: (TValue | ConcatArray<TValue>)[]): CommentArray<TValue>
 }
 
 export class CommentNull {
@@ -60,6 +62,9 @@ export type CommentJSONValue = number
   | string
   | null
   | boolean
+  | Number
+  | String
+  | Boolean
   | CommentNull
   | CommentArray<CommentJSONValue>
   | CommentObject
@@ -102,7 +107,7 @@ export interface Location {
 }
 
 export type Reviver = (
-  k: number | string,
+  k: string,
   v: unknown,
   context?: { source?: string }
 ) => unknown
@@ -113,16 +118,19 @@ export interface ParseOptions {
 }
 
 /**
- * Converts a JavaScript Object Notation (JSON) string into an object.
- * @param json A valid JSON string.
- * @param reviver A function that transforms the results. This function is called for each member of the object.
- * @param removesComments If true, the comments won't be maintained, which is often used when we want to get a clean object.
- * If a member contains nested objects, the nested objects are transformed before the parent object is.
+ * Converts a JavaScript Object Notation (JSON) string with comments into a
+ * JavaScript value.
+ * @param json A valid JSON/JSONC string.
+ * @param reviver A function that transforms the results (follows ECMA-262).
+ * @param options Pass `true` (shorthand for `{ no_comments: true }`) or an
+ *   options object `{ no_comments, no_blank_lines }`. Pass
+ *   `{ no_comments: true, no_blank_lines: true }` for a clean object with no
+ *   comment or blank-line symbols.
  */
 export function parse(
   json: string,
   reviver?: Reviver | null,
-  removesComments?: boolean | ParseOptions
+  options?: boolean | ParseOptions
 ): CommentJSONValue
 
 /**
@@ -138,13 +146,15 @@ export function parse(
 export function parse<T>(
   json: string,
   reviver?: Reviver | null,
-  removesComments?: boolean | ParseOptions
+  options?: boolean | ParseOptions
 ): T
 
 /**
  * Converts a JavaScript value to a JavaScript Object Notation (JSON) string.
+ * Returns `undefined` at runtime when the top-level value is not serializable
+ * (matching `JSON.stringify`'s `lib.es5.d.ts` return type).
  * @param value A JavaScript value, usually an object or array, to be converted.
- * @param replacer A function that transforms the results or an array of strings and numbers that acts as a approved list for selecting the object properties that will be stringified.
+ * @param replacer A function that transforms the results or an array of strings and numbers that acts as an approved list for selecting the object properties that will be stringified.
  * @param space Adds indentation, white space, and line break characters to the return-value JSON text to make it easier to read.
  */
 export function stringify(
@@ -155,20 +165,21 @@ export function stringify(
   space?: string | number
 ): string
 
-
-export function tokenize(input: string, config?: TokenizeOptions): Token[]
+export type TokenType = 'Punctuator'
+  | 'String'
+  | 'Numeric'
+  | 'Boolean'
+  | 'Null'
+  | 'LineComment'
+  | 'BlockComment'
 
 export interface Token {
-  type: string
+  type: TokenType
   value: string
+  loc: CommentLocation
 }
 
-export interface TokenizeOptions {
-  tolerant?: boolean
-  range?: boolean
-  loc?: boolean
-  comment?: boolean
-}
+export function tokenize(input: string): Token[]
 
 /**
  * Assign properties and comments from source to target
@@ -177,30 +188,37 @@ export interface TokenizeOptions {
  * @param keys Optional array of keys to assign. If not provided, all keys and non-property comments are assigned
  * @returns The target object
  */
-export function assign<TTarget, TSource>(
+export function assign<TTarget, TSource = unknown>(
   target: TTarget,
-  source: TSource,
+  source?: TSource,
   // Although it actually accepts more key types and filters then,
   // we set the type of `keys` stricter
   keys?: readonly (number | string)[]
 ): TTarget
 
-interface CommentPosition {
-  where: CommentPrefix
-  key?: string
+export type PropertyCommentPosition = {
+  where: PropertyCommentPrefix
+  key: string | number
 }
+
+export type NonPropertyCommentPosition = {
+  where: NonPropertyCommentPrefix
+  key?: undefined
+}
+
+export type CommentPosition = PropertyCommentPosition | NonPropertyCommentPosition
 
 /**
  * Move comments from one location to another
  * @param source The source object containing comments
- * @param target The target object to move comments to (defaults to source if not provided)
+ * @param target The target object to move comments to (pass `null` or `undefined` to move within `source`)
  * @param from The source comment location
  * @param to The target comment location
  * @param override Whether to override existing comments at the target location
  */
 export function moveComments(
-  source: CommentJSONValue,
-  target: CommentJSONValue | undefined,
+  source: object,
+  target: object | null | undefined,
   from: CommentPosition,
   to: CommentPosition,
   override?: boolean
@@ -212,7 +230,7 @@ export function moveComments(
  * @param location The comment location to remove
  */
 export function removeComments(
-  target: CommentJSONValue,
+  target: object,
   location: CommentPosition
 ): void
 
@@ -221,7 +239,7 @@ export function removeComments(
  * @param target The target object to remove blank lines from
  */
 export function removeBlankLines(
-  target: CommentJSONValue
+  target: object
 ): void
 
 /**
@@ -230,6 +248,6 @@ export function removeBlankLines(
  * @param location The comment location to remove blank lines from
  */
 export function removeBlankLines(
-  target: CommentJSONValue,
+  target: object,
   location: CommentPosition
 ): void

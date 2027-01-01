@@ -40,14 +40,15 @@ The usage of `comment-json` is exactly the same as the vanilla [`JSON`](https://
 
 ## What's New in 6.0
 
-- **No more `esprima` dependency**: Replaced the unmaintained `esprima` JavaScript lexer with a purpose-built, zero-parser-dependency RFC 8259 + JSONC tokenizer (`src/tokenize.js`) inspired by V8's `json-parser` and `yyjson` (ASCII classification lookup table + fast-path slice scanning).
+- **Zero runtime dependencies (no more `esprima` or `array-timsort`)**: Replaced the unmaintained `esprima` JavaScript lexer with a purpose-built RFC 8259 + JSONC tokenizer (`src/tokenize.js`) inspired by V8's `json-parser` and `yyjson`, and replaced `array-timsort` with native stable `Array.prototype.sort`.
 - **2x+ faster parsing**: End-to-end parsing of large JSON files (~500 KB) is over **2x faster** than the previous `esprima`-based implementation.
-- **Strict RFC 8259 character & grammar compliance**:
+- **Strict RFC 8259 character & ECMA-262 compliance**:
   - Natively supports raw `U+2028` / `U+2029` inside strings, embedded `\u0000`, and lone UTF-16 surrogates identically to native `JSON.parse()`.
   - Strictly rejects all unescaped control characters (`U+0000`–`U+001F`), non-RFC escapes (`\xNN`, `\'`, `\0`), non-RFC whitespace (BOM, NBSP), and invalid numbers (`01`, `.5`, `1.`, `0x10`, `- 1`).
-- **Hardened iterative parser**:
-  - Explicit-stack iterative parsing prevents call-stack overflow DoS on deeply nested inputs (tested with 10,000+ nested levels).
-  - Fully reentrant per-invocation parser state (calling `parse()` inside a `reviver` no longer corrupts outer state).
+  - `parse()` `reviver` and `stringify()` `replacer` / `space` / `BigInt` / circular reference detection align with ECMA-262.
+- **Hardened iterative parser & stringifier**:
+  - Explicit-stack iterative parsing and stringification prevent call-stack overflow DoS on deeply nested inputs (tested with 10,000+ nested levels).
+  - Fully reentrant per-invocation state (calling `parse()` inside a `reviver` or `stringify()` inside a `replacer`/`toJSON` never corrupts outer state).
 - **`CommentNull` for top-level `null`**: Top-level `null` now preserves comments just like other primitives while `JSON.stringify()` and `stringify()` still serialize it back to `null` (Breaking Change: pass `no_comments: true` if you want primitive `null`).
 
 ## Why?
@@ -351,14 +352,17 @@ Furthermore, a type `CommentDescriptor` is provided for enforcing properly forma
 
 ```ts
 import {
-  CommentDescriptor, CommentSymbol, parse, CommentArray
+  CommentDescriptor, CommentSymbol, CommentObject, parse
 } from 'comment-json'
 
-const parsed = parse(`{ /* test */ "foo": "bar" }`)
- // typescript only allows properly formatted symbol names here
+const parsed = parse(`{ /* test */ "foo": "bar" }`) as CommentObject
+// typescript only allows properly formatted symbol names here
 const symbolName: CommentDescriptor = 'before:foo'
+const token = parsed[Symbol.for(symbolName) as CommentSymbol]?.[0]
 
-console.log((parsed as CommentArray<string>)[Symbol.for(symbolName) as CommentSymbol][0].value)
+if (token && token.type !== 'BlankLine') {
+  console.log(token.value)
+}
 ```
 
 In this example, casting to `Symbol.for(symbolName)` to `CommentSymbol` is mandatory.
@@ -472,7 +476,7 @@ console.log(stringify(parsed, null, 2))
 
 #### space
 
-If space is not specified, or the space is an empty string, the result of `stringify()` will have no comments.
+If `space` is not specified, `0`, or an empty string, the result of `stringify()` will have no comments.
 
 For the case above:
 
@@ -536,7 +540,7 @@ const obj = assign({
 stringify(obj, null, 2)
 // // before all
 // {
-//   "bar": "baz",
+//   "bar": "baz"
 // }
 ```
 
@@ -549,16 +553,16 @@ Symbol.for('after')      // only for stringify
 Symbol.for('after-all')
 ```
 
-## moveComments(source: object, target?: object, from: object, to: object, override?: boolean)
+## moveComments(source: object, target: object | null | undefined, from: CommentPosition, to: CommentPosition, override?: boolean)
 
 - **source** `object` The source object containing comments to move.
-- **target?** `object` The target object to move comments to. If not provided, defaults to source (move within same object).
-- **from** `object` The source comment location.
+- **target** `object | null | undefined` The target object to move comments to. Pass `null` or `undefined` to move within `source`.
+- **from** `CommentPosition` The source comment location.
   - **from.where** `CommentPrefix` The comment position (e.g., 'before', 'after', 'before-all', etc.).
-  - **from.key?** `string` The property key for property-specific comments. Omit for non-property comments.
-- **to** `object` The target comment location.
+  - **from.key?** `string | number` The property key or array index for property-specific comments. Omit for non-property comments.
+- **to** `CommentPosition` The target comment location.
   - **to.where** `CommentPrefix` The comment position (e.g., 'before', 'after', 'before-all', etc.).
-  - **to.key?** `string` The property key for property-specific comments. Omit for non-property comments.
+  - **to.key?** `string | number` The property key or array index for property-specific comments. Omit for non-property comments.
 - **override?** `boolean = false` Whether to override existing comments at the target location. If false, comments will be appended.
 
 This method is used to move comments from one location to another within objects. It's particularly useful when you need to reorganize comments or move them between different comment positions.
@@ -583,8 +587,7 @@ console.log(stringify(obj, null, 2))
 // {
 //   "foo": 1,
 //   "bar": 2,
-//   "baz": 3
-// // comment after foo
+//   "baz": 3 // comment after foo
 // }
 ```
 
@@ -620,7 +623,7 @@ const target = { bar: 2 }
 
 // Move comment from source to target
 moveComments(source, target,
-  { where: 'after-value', key: 'foo' },
+  { where: 'after', key: 'foo' },
   { where: 'before', key: 'bar' }
 )
 
@@ -642,7 +645,7 @@ const obj = parse(`{
 
 // By default, comments are appended (override = false)
 moveComments(obj, obj,
-  { where: 'after-value', key: 'foo' },
+  { where: 'after', key: 'foo' },
   { where: 'before', key: 'foo' }
 )
 
@@ -883,11 +886,11 @@ console.log(parsed)
 // }
 
 stringify(parsed, (key, val) =>
-  typeof value === 'bigint'
+  typeof val === 'bigint'
     // Pay attention that
     //   JSON.rawJSON is supported in node >= 21
     ? JSON.rawJSON(String(val))
-    : value
+    : val
 )
 // {"foo":9007199254740993}
 ```

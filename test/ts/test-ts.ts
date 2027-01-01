@@ -11,6 +11,7 @@ import {
   removeComments,
   removeBlankLines,
   CommentDescriptor,
+  CommentPosition,
   CommentSymbol
 } from '../..'
 
@@ -60,7 +61,9 @@ assert(stringify(obj, null, 2) === `{
   "foo": "bar"
 }`, 'assign')
 
-assert(Array.isArray(tokenize(str)), 'tokenize')
+const tokens = tokenize(str)
+assert(Array.isArray(tokens) && tokens[0].loc.start.line === 1, 'tokenize with loc')
+assert(assign({}).constructor === Object, 'assign with optional source')
 assert(typeof parsedWithoutBlankLines.foo === 'string', 'parse options: no_blank_lines')
 assert(Array.isArray(parsedWithoutComments[Symbol.for('before:foo') as CommentSymbol]), 'parse options: no_comments')
 
@@ -162,13 +165,14 @@ removeBlankLines(removeBlankLinesTest)
 const removeBlankLinesResult = stringify(removeBlankLinesTest, null, 2)
 assert(!removeBlankLinesResult.includes('\n\n'), 'removeBlankLines removes blank lines')
 
-// Test TypeScript type safety for CommentPosition
-const validPosition: { where: 'before', key?: string } = { where: 'before', key: 'test' }
-const validNonPropPosition: { where: 'before-all', key?: string } = { where: 'before-all' }
+// Test TypeScript type safety for CommentPosition (including numeric array keys)
+const validPosition: CommentPosition = { where: 'before', key: 'test' }
+const validArrayPosition: CommentPosition = { where: 'before', key: 0 }
+const validNonPropPosition: CommentPosition = { where: 'before-all' }
 
 // These should compile without errors
-moveComments(moveCommentsTest, moveCommentsTest, validPosition, validNonPropPosition)
-removeComments(removeTest, validPosition)
+moveComments(moveCommentsTest, null, validPosition, validNonPropPosition)
+removeComments(removeTest, validArrayPosition)
 removeBlankLines(removeBlankLinesTest, validPosition)
 removeBlankLines(removeBlankLinesTest)
 
