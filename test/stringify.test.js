@@ -591,3 +591,12 @@ test('should stringify a parsed primitive that is used as a property', t => {
 
   t.is(stringify(parsed, null, 2), '{\n  "a": true\n}')
 })
+
+test('should apply replacer to top-level boxed primitive', t => {
+  const parsed = parse('1 // comment')
+
+  t.is(
+    stringify(parsed, (k, v) => Number(v) + 1, 2),
+    '2 // comment'
+  )
+})

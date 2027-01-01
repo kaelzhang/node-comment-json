@@ -292,7 +292,7 @@ const PRIMITIVE_OBJECT_TYPES = [
 ]
 
 const is_primitive_object = subject => {
-  if (typeof subject !== 'object') {
+  if (!is_object(subject)) {
     return false
   }
 
@@ -414,9 +414,7 @@ module.exports = (value, replacer_, space) => {
   replacer = replacer_
   indent = indent_
 
-  const str = is_primitive_object(value)
-    ? JSON.stringify(value)
-    : stringify('', {'': value}, EMPTY)
+  const str = stringify('', {'': value}, EMPTY)
 
   clean()
 
