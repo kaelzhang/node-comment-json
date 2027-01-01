@@ -142,45 +142,6 @@ const clean = () => {
   indent = EMPTY
 }
 
-const join = (one, two, gap) =>
-  one
-    ? two
-      // Symbol.for('before') and Symbol.for('before:prop')
-      // might both exist if user mannually add comments to the object
-      // and make a mistake.
-      // SO, we are not to only trimRight but trim for both sides.
-      // The trailing line breaks of `one`, and the trailing `LF + gap` when
-      // `two` has no comments, already supply some line breaks, so only emit
-      // the ones that `two` carries beyond those, otherwise `two.trim()`
-      // would drop them.
-      ? one
-        + repeat_line_breaks(
-          Math.max(
-            count_leading_line_breaks(two)
-              - count_trailing_line_breaks(one)
-              - (two.trim() ? 0 : 1),
-            0
-          ),
-          gap
-        )
-        + two.trim() + LF + gap
-      : one.trimRight() + repeat_line_breaks(
-        Math.max(1, count_trailing_line_breaks(one)),
-        gap
-      )
-    : two
-      ? two.trimRight() + repeat_line_breaks(
-        Math.max(1, count_trailing_line_breaks(two)),
-        gap
-      )
-      : EMPTY
-
-const join_content = (inside, value, gap) => {
-  const comment = process_comments(value, PREFIX_BEFORE, gap + indent, true)
-
-  return join(comment, inside, gap)
-}
-
 const stringify_string = (holder, key, value) => {
   const raw = get_raw_string_literal(holder, key)
   if (is_string(raw)) {
