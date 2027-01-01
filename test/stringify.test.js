@@ -1,5 +1,5 @@
 // eslint-disable-next-line import/no-unresolved
-const test = require('ava')
+const {default: test} = require('ava')
 const {resolve} = require('test-fixture')()
 const fs = require('fs')
 
@@ -84,9 +84,8 @@ const each = (subjects, replacers, spaces, iterator) => {
         )
         .join(', ')
 
-        iterator(subject, replacer, space, desc,
-          // prevent title duplication
-          `${i}+${ii}+${iii}`)
+        // prevent title duplication
+        iterator(subject, replacer, space, desc, `${i}+${ii}+${iii}`)
       })
     })
   })
@@ -108,6 +107,7 @@ const run = (subjects, replacers, spaces) => {
 run(SUBJECTS, REPLACERS, SPACES)
 
 const SUBJECTS_WITH_BIGINT = [
+  // eslint-disable-next-line no-loss-of-precision
   BigInt(9007199254740993),
   9007199254740993n,
   {

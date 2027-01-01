@@ -23,7 +23,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git://github.com/kaelzhang/node-comment-json.git"
+    "url": "https://github.com/kaelzhang/node-comment-json.git"
   },
   "keywords": [
     "comment-json",
@@ -37,7 +37,7 @@
     "json-comments"
   ],
   "engines": {
-    "node": ">= 6"
+    "node": ">= 16.9.0"
   },
   "ava": {
     "files": [
@@ -50,15 +50,14 @@
     "url": "https://github.com/kaelzhang/node-comment-json/issues"
   },
   "devDependencies": {
-    "@ostai/eslint-config": "^3.6.0",
-    "ava": "^4.0.1",
-    "codecov": "^3.8.2",
+    "@ostai/eslint-config": "^4.0.0",
+    "ava": "^8.6.1",
     "cross-env": "^10.0.0",
     "eslint": "^8.57.1",
     "eslint-plugin-import": "^2.25.4",
-    "nyc": "^15.1.0",
+    "nyc": "^18.0.0",
     "test-fixture": "^2.4.1",
-    "typescript": "^5.9.2"
+    "typescript": "^7.1.2"
   },
   "dependencies": {
     "array-timsort": "^1.0.3",

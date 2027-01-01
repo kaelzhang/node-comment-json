@@ -1,5 +1,5 @@
 // eslint-disable-next-line import/no-unresolved
-const test = require('ava')
+const {default: test} = require('ava')
 
 const {parse, stringify, assign} = require('..')
 
@@ -127,7 +127,8 @@ test('#26: non-property comments', t => {
         {},
         parsed,
       ),
-      null, 2
+      null,
+      2
     ),
     str,
     'should assign non-property comments if no keys'
@@ -142,7 +143,8 @@ test('#26: non-property comments', t => {
         parsed,
         []
       ),
-      null, 2
+      null,
+      2
     ),
     `// before all
 {
