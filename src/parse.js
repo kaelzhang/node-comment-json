@@ -30,6 +30,7 @@ const {
 
   is_object,
   define,
+  set_property,
   set_raw_string_literal,
   assign_non_prop_comments
 } = require('./common')
@@ -369,12 +370,7 @@ const parse_object = () => {
     parse_comments(PREFIX_AFTER_COLON)
 
     // Assigning to `__proto__` would change the prototype
-    Object.defineProperty(obj, name, {
-      value: transform(name, walk()),
-      writable: true,
-      enumerable: true,
-      configurable: true
-    })
+    set_property(obj, name, transform(name, walk()))
     parse_comments()
   }
 

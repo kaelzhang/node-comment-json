@@ -613,3 +613,38 @@ test('should keep `__proto__` as a normal property', t => {
   t.is(parsed.a, undefined)
   t.is(parser.stringify(parsed, null, 2), code)
 })
+
+test('should keep `__proto__` with primitive, null, duplicate, nested, and reviver values', t => {
+  for (const raw of ['{"__proto__":1}', '{"__proto__":null}']) {
+    const parsed = parser.parse(raw)
+    const native = JSON.parse(raw)
+
+    t.is(Object.getPrototypeOf(parsed), Object.prototype)
+    t.deepEqual(Object.keys(parsed), ['__proto__'])
+    t.deepEqual(parsed, native)
+    t.is(parser.stringify(parsed), raw)
+    t.is(parser.stringify(parsed, null, 2), JSON.stringify(native, null, 2))
+  }
+
+  const duplicated = parser.parse('{"__proto__": {"a": 1}, "__proto__": {"b": 2}}')
+  t.is(Object.getPrototypeOf(duplicated), Object.prototype)
+  t.deepEqual(Object.keys(duplicated), ['__proto__'])
+  t.is(duplicated.a, undefined)
+  t.is(duplicated.b, undefined)
+  t.deepEqual(
+    Object.getOwnPropertyDescriptor(duplicated, '__proto__').value,
+    {b: 2}
+  )
+
+  const nested = parser.parse(
+    '{"nested": {"__proto__": {"x": 1}}}',
+    (k, v) => k === 'x' ? v + 1 : v
+  )
+  t.is(Object.getPrototypeOf(nested.nested), Object.prototype)
+  t.deepEqual(Object.keys(nested.nested), ['__proto__'])
+  t.is(nested.nested.x, undefined)
+  t.deepEqual(
+    Object.getOwnPropertyDescriptor(nested.nested, '__proto__').value,
+    {x: 2}
+  )
+})
