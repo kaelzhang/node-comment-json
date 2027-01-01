@@ -232,11 +232,15 @@ const main = argv => {
 
     if (!result.ok) {
       broken.push(version)
-      result.output
+      const lines = result.output
       .split('\n')
-      .filter(line => /^\s*[✖✘]/.test(line))
-      .slice(0, 20)
-      .forEach(line => process.stdout.write(`      ${line.trim()}\n`))
+      .filter(line => !/^\s*✔/.test(line))
+      const detail = lines.join('\n').trim()
+      if (detail) {
+        detail
+        .split('\n')
+        .forEach(line => process.stdout.write(`    ${line}\n`))
+      }
     }
   })
 
