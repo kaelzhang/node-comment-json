@@ -663,3 +663,67 @@ test('should keep `__proto__` with primitive, null, duplicate, nested, and reviv
     {x: 2}
   )
 })
+
+test('parse should accept raw U+2028 and U+2029 inside strings, like JSON.parse', t => {
+  const L = '\u2028'
+  const P = '\u2029'
+  const text = `{
+  "title": "Line${L}Separator", // comment
+  "quote": "a\\"${P}b",
+  "list": [
+    "${L}${P}",
+    "x"
+  ] /* after ${L} */
+}`
+
+  const obj = parser.parse(text)
+  t.deepEqual(
+    JSON.parse(JSON.stringify(obj)),
+    JSON.parse(text.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, ''))
+  )
+  t.is(obj.title, `Line${L}Separator`)
+  t.is(obj[Symbol.for('after:title')][0].value, ' comment')
+  t.is(obj[Symbol.for('after:list')][0].value, ` after ${L} `)
+  t.is(parser.stringify(obj, null, 2), text)
+})
+
+test('tokenize should keep raw U+2028 in strings and accurate locations across edge cases', t => {
+  const L = '\u2028'
+  const tokens = parser.tokenize(`["${L}${L}", 1]`)
+
+  t.deepEqual(
+    tokens.map(({type, value, loc}) => [
+      type,
+      value,
+      loc.start.column,
+      loc.end.column
+    ]),
+    [
+      ['Punctuator', '[', 0, 1],
+      ['String', `"${L}${L}"`, 1, 5],
+      ['Punctuator', ',', 5, 6],
+      ['Numeric', '1', 7, 8],
+      ['Punctuator', ']', 8, 9]
+    ]
+  )
+
+  // Adjacent block comments followed by a string containing U+2028
+  const adjacent = parser.parse(`/* a *//* b */ "${L}"`)
+  t.is(adjacent.valueOf(), L)
+
+  // Multiline block comment starting on the same line after a U+2028 string
+  const multiline = parser.tokenize(`"${L}" /* first\nsecond */`)
+  t.deepEqual(
+    multiline[1].loc,
+    {
+      start: {
+        line: 1,
+        column: 4
+      },
+      end: {
+        line: 2,
+        column: 9
+      }
+    }
+  )
+})
