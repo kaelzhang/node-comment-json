@@ -1,166 +1,239 @@
-const {sort} = require('array-timsort')
-
 const {
   PROP_SYMBOL_PREFIXES,
-
+  COLON,
   UNDEFINED,
 
   symbol,
-  copy_comments,
-  swap_comments
+  define,
+  is_object,
+  is_string,
+  set_raw_string_literal,
+  delete_raw_string_literal,
+  get_raw_string_literal_map
 } = require('./common')
 
-const reverse_comments = array => {
-  const {length} = array
-  let i = 0
-  const max = length / 2
+const NON_NEGATIVE_INT = /^(0|[1-9][0-9]*)$/
 
-  for (; i < max; i ++) {
-    swap_comments(array, i, length - i - 1)
+const to_integer_or_infinity = value => {
+  const num = Number(value)
+  if (Number.isNaN(num) || num === 0) {
+    return 0
   }
+  if (!Number.isFinite(num)) {
+    return num
+  }
+  return Math.trunc(num)
 }
 
-const move_comment = (target, source, i, offset, remove) => {
-  copy_comments(target, source, i + offset, i, remove)
+const clamp_index = (value, length) => {
+  const relative = to_integer_or_infinity(value)
+  if (relative === - Infinity) {
+    return 0
+  }
+  if (relative < 0) {
+    return Math.max(length + relative, 0)
+  }
+  return Math.min(relative, length)
 }
 
-const move_comments = (
-  // `Array` target array
-  target,
-  // `Array` source array
-  source,
-  // `number` start index
-  start,
-  // `number` number of indexes to move
-  count,
-  // `number` offset to move
-  offset,
-  // `boolean` whether should remove the comments from source
-  remove
-) => {
-  if (offset > 0) {
-    let i = count
-    //         |   count   | offset |
-    // source: -------------
-    // target:          -------------
-    //         | remove |
-    // => remove === offset
+const is_concat_spreadable = item => {
+  if (!is_object(item)) {
+    return false
+  }
 
-    // From [count - 1, 0]
-    while (i -- > 0) {
-      move_comment(target, source, start + i, offset, remove)
+  const spreadable = item[Symbol.isConcatSpreadable]
+  if (spreadable !== UNDEFINED) {
+    return Boolean(spreadable)
+  }
+
+  return Array.isArray(item)
+}
+
+// Extract only the indexed comment slots and raw string literals that actually
+// exist on `array` (O(present metadata), zero `Symbol.for()` calls for missing
+// indexes).
+const extract_indexed_metadata = array => {
+  const comments = []
+  const symbols = Object.getOwnPropertySymbols(array)
+
+  for (const sym of symbols) {
+    const key = Symbol.keyFor(sym)
+    if (!is_string(key)) {
+      continue
     }
-    return
+
+    const sep = key.indexOf(COLON)
+    if (sep <= 0) {
+      continue
+    }
+
+    const prefix = key.slice(0, sep)
+    if (!PROP_SYMBOL_PREFIXES.includes(prefix)) {
+      continue
+    }
+
+    const raw_index = key.slice(sep + 1)
+    if (!NON_NEGATIVE_INT.test(raw_index)) {
+      continue
+    }
+
+    comments.push({
+      sym,
+      prefix,
+      index: Number(raw_index),
+      value: array[sym]
+    })
   }
 
-  let i = 0
-  // | remove  |  count    |
-  //           -------------
-  // -------------
-  //             | offset  |
+  const raws = []
+  const raw_map = get_raw_string_literal_map(array)
+  if (raw_map) {
+    raw_map.forEach((raw, key) => {
+      if (is_string(key) && NON_NEGATIVE_INT.test(key)) {
+        raws.push({
+          index: Number(key),
+          raw
+        })
+      }
+    })
+  }
 
-  // From [0, count - 1]
-  while (i < count) {
-    const ii = i ++
-    move_comment(target, source, start + ii, offset, remove)
+  return {comments, raws}
+}
+
+const copy_range_metadata = (target, source, start, end, offset) => {
+  const {comments, raws} = extract_indexed_metadata(source)
+
+  for (const entry of comments) {
+    if (entry.index >= start && entry.index < end) {
+      define(
+        target,
+        symbol(entry.prefix, entry.index + offset),
+        Array.isArray(entry.value) ? entry.value.slice() : entry.value
+      )
+    }
+  }
+
+  for (const entry of raws) {
+    if (entry.index >= start && entry.index < end) {
+      set_raw_string_literal(target, entry.index + offset, entry.raw)
+    }
   }
 }
 
-const remove_comments = (array, key) => {
-  PROP_SYMBOL_PREFIXES.forEach(prefix => {
-    const prop = symbol(prefix, key)
-    delete array[prop]
-  })
-}
+const remove_index_metadata = (array, target_index) => {
+  const {comments, raws} = extract_indexed_metadata(array)
 
-const get_mapped = (map, key) => {
-  let mapped = key
-
-  while (mapped in map) {
-    mapped = map[mapped]
+  for (const entry of comments) {
+    if (entry.index === target_index) {
+      delete array[entry.sym]
+    }
   }
 
-  return mapped
+  for (const entry of raws) {
+    if (entry.index === target_index) {
+      delete_raw_string_literal(array, entry.index)
+    }
+  }
+}
+
+const remap_in_place = (array, map_index) => {
+  const {comments, raws} = extract_indexed_metadata(array)
+
+  for (const entry of comments) {
+    delete array[entry.sym]
+  }
+  for (const entry of raws) {
+    delete_raw_string_literal(array, entry.index)
+  }
+
+  for (const entry of comments) {
+    const next_index = map_index(entry.index)
+    if (next_index >= 0) {
+      define(array, symbol(entry.prefix, next_index), entry.value)
+    }
+  }
+
+  for (const entry of raws) {
+    const next_index = map_index(entry.index)
+    if (next_index >= 0) {
+      set_raw_string_literal(array, next_index, entry.raw)
+    }
+  }
 }
 
 /**
- * An Array subclass that preserves comments when array operations are performed.
- *
- * CommentArray extends the native Array class and automatically handles comment
- * preservation during array mutations like splice, slice, push, pop, etc.
- * Comments are stored as symbol properties and are moved/copied appropriately
- * when the array structure changes.
+ * An Array subclass that preserves comments and raw string literals when array
+ * operations are performed.
  *
  * @extends Array
- *
- * @example
- * const arr = parse('[1, 2, 3]') // with comments
- * // arr is a CommentArray instance
- * arr.splice(1, 1) // Comments are preserved and repositioned correctly
  */
 class CommentArray extends Array {
-  // - deleteCount + items.length
-
-  // We should avoid `splice(begin, deleteCount, ...items)`,
-  // because `splice(0, undefined)` is not equivalent to `splice(0)`,
-  // as well as:
-  // - slice
   /**
    * Changes the contents of an array by removing or replacing existing
-   *   elements and/or adding new elements in place.
-   * Comments are automatically preserved and repositioned during the operation.
+   * elements and/or adding new elements in place.
    *
    * @param {...*} args Arguments passed to Array.prototype.splice
-   * @returns {CommentArray} A new CommentArray containing the deleted elements.
+   * @returns {CommentArray} A new CommentArray containing the deleted elements
+   *   with their comments preserved.
    */
   splice (...args) {
     const {length} = this
     const ret = super.splice(...args)
 
-    // #16
-    // If no element removed, we might still need to move comments,
-    //   because splice could add new items
-
-    // if (!ret.length) {
-    //   return ret
-    // }
-
-    // JavaScript syntax is silly
-    // eslint-disable-next-line prefer-const
-    let [begin, deleteCount, ...items] = args
-
-    if (begin < 0) {
-      begin += length
+    if (!args.length) {
+      return ret
     }
 
-    if (arguments.length === 1) {
-      deleteCount = length - begin
+    const [begin, deleteCount, ...items] = args
+    const actual_start = clamp_index(begin, length)
+
+    let actual_delete_count
+    if (args.length === 1) {
+      actual_delete_count = length - actual_start
     } else {
-      deleteCount = Math.min(length - begin, deleteCount)
+      const dc = to_integer_or_infinity(deleteCount)
+      actual_delete_count = Math.min(Math.max(dc, 0), length - actual_start)
     }
 
-    const {
-      length: item_length
-    } = items
+    const delete_end = actual_start + actual_delete_count
+    const offset = items.length - actual_delete_count
 
-    // itemsToDelete: -
-    // itemsToAdd: +
-    //        |    dc      |  count   |
-    // =======-------------============
-    // =======++++++============
-    //        | il |
-    const offset = item_length - deleteCount
-    const start = begin + deleteCount
-    const count = length - start
+    // Preserve deleted elements' comments on the returned CommentArray
+    if (actual_delete_count > 0) {
+      copy_range_metadata(ret, this, actual_start, delete_end, - actual_start)
+    }
 
-    move_comments(this, this, start, count, offset, true)
+    // Atomically drop deleted range metadata and shift tail metadata
+    const {comments, raws} = extract_indexed_metadata(this)
+
+    for (const entry of comments) {
+      if (entry.index >= actual_start) {
+        delete this[entry.sym]
+      }
+    }
+    for (const entry of raws) {
+      if (entry.index >= actual_start) {
+        delete_raw_string_literal(this, entry.index)
+      }
+    }
+
+    for (const entry of comments) {
+      if (entry.index >= delete_end) {
+        define(this, symbol(entry.prefix, entry.index + offset), entry.value)
+      }
+    }
+    for (const entry of raws) {
+      if (entry.index >= delete_end) {
+        set_raw_string_literal(this, entry.index + offset, entry.raw)
+      }
+    }
 
     return ret
   }
 
   /**
-   * Returns a shallow copy of a portion of an array into a new CommentArray object.
-   * Comments are copied to the appropriate positions in the new array.
+   * Returns a shallow copy of a portion of an array into a new CommentArray.
    *
    * @param {...*} args Arguments passed to Array.prototype.slice
    * @returns {CommentArray} A new CommentArray containing the extracted
@@ -173,36 +246,27 @@ class CommentArray extends Array {
       return new CommentArray()
     }
 
-    let [begin, before] = args
+    const [begin, before] = args
+    const start = begin === UNDEFINED
+      ? 0
+      : clamp_index(begin, length)
+    const end = before === UNDEFINED
+      ? length
+      : clamp_index(before, length)
 
-    // Ref:
-    // https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/slice
-    if (before === UNDEFINED) {
-      before = length
-    } else if (before < 0) {
-      before += length
+    if (end > start) {
+      copy_range_metadata(array, this, start, end, - start)
     }
-
-    if (begin < 0) {
-      begin += length
-    } else if (begin === UNDEFINED) {
-      begin = 0
-    }
-
-    move_comments(array, this, begin, before - begin, - begin)
 
     return array
   }
 
   unshift (...items) {
-    const {length} = this
     const ret = super.unshift(...items)
-    const {
-      length: items_length
-    } = items
+    const {length: items_length} = items
 
     if (items_length > 0) {
-      move_comments(this, this, 0, length, items_length, true)
+      remap_in_place(this, index => index + items_length)
     }
 
     return ret
@@ -210,28 +274,20 @@ class CommentArray extends Array {
 
   shift () {
     const ret = super.shift()
-    const {length} = this
-
-    remove_comments(this, 0)
-    move_comments(this, this, 1, length, - 1, true)
-
+    remap_in_place(this, index => index === 0 ? - 1 : index - 1)
     return ret
   }
 
   reverse () {
+    const {length} = this
     super.reverse()
-
-    reverse_comments(this)
-
+    remap_in_place(this, index => index < length ? length - index - 1 : index)
     return this
   }
 
   pop () {
     const ret = super.pop()
-
-    // Removes comments
-    remove_comments(this, this.length)
-
+    remove_index_metadata(this, this.length)
     return ret
   }
 
@@ -239,75 +295,90 @@ class CommentArray extends Array {
     let {length} = this
     const ret = super.concat(...items)
 
-    if (!items.length) {
-      return ret
-    }
-
-    move_comments(ret, this, 0, this.length, 0)
+    copy_range_metadata(ret, this, 0, length, 0)
 
     items.forEach(item => {
       const prev = length
-      length += Array.isArray(item)
-        ? item.length
+      const spreadable = is_concat_spreadable(item)
+      length += spreadable
+        ? Number(item.length) || 0
         : 1
 
-      if (!(item instanceof CommentArray)) {
+      if (!spreadable || !(item instanceof CommentArray)) {
         return
       }
 
-      move_comments(ret, item, 0, item.length, prev)
+      copy_range_metadata(ret, item, 0, item.length, prev)
     })
 
     return ret
   }
 
-  sort (...args) {
-    const result = sort(
-      this,
-      // Make sure there is no more than one argument
-      ...args.slice(0, 1)
-    )
+  sort (compare_fn) {
+    if (compare_fn !== UNDEFINED && typeof compare_fn !== 'function') {
+      throw new TypeError('The comparison function must be either a function or undefined')
+    }
 
-    // For example,
-    // if we sort ['b', 'd', 'c', 'a'],
-    // then `result` will be [3, 0, 2, 1], and the array is ['a', 'b', 'c', 'd']
+    const {length} = this
+    if (length <= 1) {
+      return this
+    }
 
-    // First, we swap index 0 (b) and index 3 (a), then the array comments are
-    // ['a.comments', 'd.comments', 'c.comments', 'b.comments']
-    // index 0 is finalized
-    // index 3 is actually mapped to original index 0, we present as 0 -> 3
+    // Separate defined values, `undefined` values, and sparse holes per
+    // ECMA-262 Array.prototype.sort (V8's native sort is stable TimSort and
+    // fully reentrant).
+    const defined_items = []
+    const undefined_indices = []
+    const hole_indices = []
 
-    // Then swap index 1 (d) and index 0 (-> 3, b)
-    // 1 (index) -> 0 (new index) -> 3 (real_index)
-    // ['d.comments', 'b.comments', 'c.comments', 'd.comments']
-    // index 1 is finalized
-    // index 3 is contains the item of original index 1
-    // - we present as 1 -> 3
-    // - it is ok that we don't remove mapping 0 -> 3
-
-    // Then index 2 should be skipped
-
-    // Then swap index 3 (d) and index 1 (-> 3, b), skipped
-
-    const map = Object.create(null)
-
-    result.forEach((source_index, index) => {
-      if (source_index === index) {
-        return
+    for (let i = 0; i < length; i ++) {
+      if (!(i in this)) {
+        hole_indices.push(i)
+      } else if (this[i] === UNDEFINED) {
+        undefined_indices.push(i)
+      } else {
+        defined_items.push({index: i, value: this[i]})
       }
+    }
 
-      const real_source_index = get_mapped(map, source_index)
+    if (compare_fn) {
+      defined_items.sort((a, b) => compare_fn(a.value, b.value))
+    } else {
+      defined_items.sort((a, b) => {
+        const sa = String(a.value)
+        const sb = String(b.value)
+        if (sa < sb) {
+          return - 1
+        }
+        if (sa > sb) {
+          return 1
+        }
+        return 0
+      })
+    }
 
-      if (real_source_index === index) {
-        return
-      }
+    const old_to_new = new Map()
+    let write = 0
 
-      // The item of index `index` gets the final value
-      // delete map[index]
-      map[index] = real_source_index
+    for (const item of defined_items) {
+      this[write] = item.value
+      old_to_new.set(item.index, write)
+      write ++
+    }
 
-      swap_comments(this, index, real_source_index)
-    })
+    for (const old_index of undefined_indices) {
+      this[write] = UNDEFINED
+      old_to_new.set(old_index, write)
+      write ++
+    }
+
+    for (const old_index of hole_indices) {
+      delete this[write]
+      old_to_new.set(old_index, write)
+      write ++
+    }
+
+    remap_in_place(this, index => old_to_new.has(index) ? old_to_new.get(index) : index)
 
     return this
   }

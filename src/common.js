@@ -13,7 +13,6 @@ const CURLY_BRACKET_OPEN = '{'
 const CURLY_BRACKET_CLOSE = '}'
 const COMMA = ','
 const EMPTY = ''
-const MINUS = '-'
 
 const PROP_SYMBOL_PREFIXES = [
   PREFIX_BEFORE,
@@ -37,6 +36,7 @@ const UNDEFINED = undefined
 const PROTO = '__proto__'
 
 const RAW_STRING_LITERALS = new WeakMap()
+const TOP_LEVEL_RAW_KEY = Symbol('top-level-raw')
 
 const is_string = subject => typeof subject === 'string'
 const is_number = subject => typeof subject === 'number'
@@ -46,9 +46,15 @@ const is_number = subject => typeof subject === 'number'
  */
 const is_object = v => typeof v === 'object' && v !== null
 
-const normalize_key = key => is_string(key) || is_number(key)
-  ? String(key)
-  : null
+const normalize_key = key => {
+  if (key === TOP_LEVEL_RAW_KEY) {
+    return TOP_LEVEL_RAW_KEY
+  }
+
+  return is_string(key) || is_number(key)
+    ? String(key)
+    : null
+}
 
 const set_raw_string_literal = (host, key, raw) => {
   if (!is_object(host) || !is_string(raw)) {
@@ -85,9 +91,44 @@ const get_raw_string_literal = (host, key) => {
     : undefined
 }
 
+const delete_raw_string_literal = (host, key) => {
+  if (!is_object(host)) {
+    return
+  }
+
+  const normalized = normalize_key(key)
+  if (normalized === null) {
+    return
+  }
+
+  const map = RAW_STRING_LITERALS.get(host)
+  if (map) {
+    map.delete(normalized)
+  }
+}
+
+const copy_raw_string_literal = (target, source, target_key, source_key) => {
+  const raw = get_raw_string_literal(source, source_key)
+  if (is_string(raw)) {
+    set_raw_string_literal(target, target_key, raw)
+  } else {
+    delete_raw_string_literal(target, target_key)
+  }
+}
+
+const get_raw_string_literal_map = host => is_object(host)
+  ? RAW_STRING_LITERALS.get(host) || null
+  : null
+
 const symbol = (prefix, key) => Symbol.for(prefix + COLON + key)
 const symbol_checked = (prefix, key) => {
-  if (key) {
+  if (key !== UNDEFINED) {
+    if (!is_string(key) && !is_number(key)) {
+      throw new RangeError(
+        `Unsupported comment position ${prefix} with key ${key}`
+      )
+    }
+
     if (PROP_SYMBOL_PREFIXES.includes(prefix)) {
       return symbol(prefix, key)
     }
@@ -124,6 +165,37 @@ const set_property = (target, key, value) => {
   target[key] = value
 }
 
+// Read all own global-symbol slots on `host` in a single pass without calling
+// `Symbol.for()` for absent keys (prevents unbounded global symbol table growth
+// and ignores inherited prototype symbols).
+const read_comment_slots = host => {
+  if (!is_object(host)) {
+    return null
+  }
+
+  const symbols = Object.getOwnPropertySymbols(host)
+  if (!symbols.length) {
+    return null
+  }
+
+  let map = null
+  for (const sym of symbols) {
+    const key = Symbol.keyFor(sym)
+    if (is_string(key)) {
+      if (!map) {
+        map = new Map()
+      }
+      map.set(key, host[sym])
+    }
+  }
+
+  return map
+}
+
+const clone_comments = comments => Array.isArray(comments)
+  ? comments.slice()
+  : comments
+
 const copy_comments_by_kind = (
   target, source, target_key, source_key, prefix, remove_source
 ) => {
@@ -136,9 +208,13 @@ const copy_comments_by_kind = (
     ? source_prop
     : symbol(prefix, target_key)
 
-  define(target, target_prop, source[source_prop])
+  const comments = remove_source
+    ? source[source_prop]
+    : clone_comments(source[source_prop])
 
-  if (remove_source) {
+  define(target, target_prop, comments)
+
+  if (remove_source && (target !== source || target_prop !== source_prop)) {
     delete source[source_prop]
   }
 }
@@ -146,44 +222,51 @@ const copy_comments_by_kind = (
 const copy_comments = (
   target, source, target_key, source_key, remove_source
 ) => {
+  const slots = read_comment_slots(source)
+  if (!slots) {
+    return
+  }
+
   PROP_SYMBOL_PREFIXES.forEach(prefix => {
+    const slot_name = prefix + COLON + source_key
+    if (!slots.has(slot_name)) {
+      return
+    }
+
     copy_comments_by_kind(
       target, source, target_key, source_key, prefix, remove_source
     )
   })
 }
 
-const swap_comments = (array, from, to) => {
-  if (from === to) {
+const delete_prop_comments = (target, key) => {
+  const slots = read_comment_slots(target)
+  if (!slots) {
     return
   }
 
   PROP_SYMBOL_PREFIXES.forEach(prefix => {
-    const target_prop = symbol(prefix, to)
-    if (!Object.hasOwn(array, target_prop)) {
-      copy_comments_by_kind(array, array, to, from, prefix, true)
-      return
+    const slot_name = prefix + COLON + key
+    if (slots.has(slot_name)) {
+      delete target[Symbol.for(slot_name)]
     }
-
-    const comments = array[target_prop]
-    delete array[target_prop]
-
-    copy_comments_by_kind(array, array, to, from, prefix, true)
-    define(array, symbol(prefix, from), comments)
   })
 }
 
 const assign_non_prop_comments = (target, source) => {
   NON_PROP_SYMBOL_KEYS.forEach(key => {
-    const comments = source[key]
+    if (!Object.hasOwn(source, key)) {
+      return
+    }
 
+    const comments = source[key]
     if (comments) {
-      define(target, key, comments)
+      define(target, key, clone_comments(comments))
     }
   })
 }
 
-// Assign keys and comments
+// Assign keys, comments, and raw string literals
 const assign = (target, source, keys) => {
   keys.forEach(key => {
     if (typeof key !== 'string' && typeof key !== 'number') {
@@ -196,6 +279,7 @@ const assign = (target, source, keys) => {
 
     set_property(target, key, source[key])
     copy_comments(target, source, key, key)
+    copy_raw_string_literal(target, source, key, key)
   })
 
   return target
@@ -243,19 +327,31 @@ const remove_blank_lines_from_prop = (target, prop) => {
   }
 }
 
-const remove_blank_lines_deep = target => {
-  Object.getOwnPropertySymbols(target).forEach(prop => {
-    if (is_comment_symbol(prop)) {
-      remove_blank_lines_from_prop(target, prop)
-    }
-  })
+// Iterative + cycle-safe blank-line removal
+const remove_blank_lines_deep = root => {
+  const seen = new WeakSet()
+  const stack = [root]
 
-  Object.keys(target).forEach(key => {
-    const value = target[key]
-    if (is_object(value)) {
-      remove_blank_lines_deep(value)
+  while (stack.length) {
+    const target = stack.pop()
+    if (seen.has(target)) {
+      continue
     }
-  })
+    seen.add(target)
+
+    Object.getOwnPropertySymbols(target).forEach(prop => {
+      if (is_comment_symbol(prop)) {
+        remove_blank_lines_from_prop(target, prop)
+      }
+    })
+
+    Object.keys(target).forEach(key => {
+      const value = target[key]
+      if (is_object(value) && !seen.has(value)) {
+        stack.push(value)
+      }
+    })
+  }
 }
 
 const is_raw_json = typeof JSON.isRawJSON === 'function'
@@ -284,16 +380,17 @@ module.exports = {
 
   COLON,
   COMMA,
-  MINUS,
   EMPTY,
 
   UNDEFINED,
+  TOP_LEVEL_RAW_KEY,
 
   symbol,
   define,
   set_property,
+  read_comment_slots,
   copy_comments,
-  swap_comments,
+  delete_prop_comments,
   assign_non_prop_comments,
 
   is_string,
@@ -303,24 +400,27 @@ module.exports = {
   is_raw_json,
   set_raw_string_literal,
   get_raw_string_literal,
+  delete_raw_string_literal,
+  copy_raw_string_literal,
+  get_raw_string_literal_map,
 
   /**
    * Assign properties and comments from source to target object.
    *
    * @param {Object} target The target object to assign properties and comments
    *   to.
-   * @param {Object} source The source object to copy properties and comments
+   * @param {Object} [source] The source object to copy properties and comments
    *   from.
    * @param {Array<string|number>} [keys] Optional array of keys to assign. If
    *   not provided, all keys and non-property comments are assigned. If empty
    *   array, only non-property comments are assigned.
    * @returns {Object} The target object with assigned properties and comments.
    *
-   * @throws {TypeError} If target cannot be converted to object or keys is not
-   *   array or undefined.
+   * @throws {TypeError} If target is not an object or keys is not array or
+   *   undefined.
    *
    * @example
-   * const source = parse('{"a": 1 // comment a, "b": 2 // comment b}')
+   * const source = parse('{\n  "a": 1, // comment a\n  "b": 2 // comment b\n}')
    * const target = {}
    *
    * // Copy all properties and comments
@@ -367,18 +467,18 @@ module.exports = {
    * Move comments from one location to another within objects.
    *
    * @param {Object} source The source object containing comments to move.
-   * @param {Object} [target] The target object to move comments to. If not
-   *   provided, defaults to source (move within same object).
+   * @param {Object|null|undefined} target The target object to move comments
+   *   to. Pass `null` or `undefined` to move within `source`.
    * @param {Object} from The source comment location.
    * @param {string} from.where The comment position (e.g., 'before',
    *   'after', 'before-all', etc.).
-   * @param {string} [from.key] The property key for property-specific comments.
-   *   Omit for non-property comments.
+   * @param {string|number} [from.key] The property key for property-specific
+   *   comments. Omit for non-property comments.
    * @param {Object} to The target comment location.
    * @param {string} to.where The comment position (e.g., 'before',
    *   'after', 'before-all', etc.).
-   * @param {string} [to.key] The property key for property-specific comments.
-   *   Omit for non-property comments.
+   * @param {string|number} [to.key] The property key for property-specific
+   *   comments. Omit for non-property comments.
    * @param {boolean} [override=false] Whether to override existing comments at
    *   the target location. If false, comments will be appended.
    *
@@ -386,19 +486,12 @@ module.exports = {
    * @throws {RangeError} If where parameter is invalid or incompatible with key.
    *
    * @example
-   * const obj = parse('{"a": 1 // comment on a}')
+   * const obj = parse('{\n  "a": 1 // comment on a\n}')
    *
    * // Move comment from after 'a' to before 'a'
    * moveComments(obj, obj,
    *   { where: 'after', key: 'a' },
    *   { where: 'before', key: 'a' }
-   * )
-   *
-   * @example
-   * // Move non-property comment
-   * moveComments(obj, obj,
-   *   { where: 'before-all' },
-   *   { where: 'after-all' }
    * )
    */
   moveComments (source, target, {
@@ -412,7 +505,7 @@ module.exports = {
       throw new TypeError('source must be an object')
     }
 
-    if (!target) {
+    if (target === UNDEFINED || target === null) {
       target = source
     }
 
@@ -431,17 +524,13 @@ module.exports = {
     const source_comments = source[from_prop]
     delete source[from_prop]
 
-    if (override || !Object.hasOwn(target, to_prop)) {
-      // Override
-      // or the target has no existing comments
+    if (override || !Object.hasOwn(target, to_prop) || !Array.isArray(target[to_prop])) {
+      // Override, or target has no existing comment array
       define(target, to_prop, source_comments)
       return
     }
 
-    const target_comments = target[to_prop]
-    if (target_comments) {
-      target_comments.push(...source_comments)
-    }
+    target[to_prop].push(...source_comments)
   },
 
   /**
@@ -451,21 +540,17 @@ module.exports = {
    * @param {Object} location The comment location to remove.
    * @param {string} location.where The comment position (e.g., 'before',
    *   'after', 'before-all', etc.).
-   * @param {string} [location.key] The property key for property-specific
-   *   comments. Omit for non-property comments.
+   * @param {string|number} [location.key] The property key for
+   *   property-specific comments. Omit for non-property comments.
    *
    * @throws {TypeError} If target is not an object.
    * @throws {RangeError} If where parameter is invalid or incompatible with key.
    *
    * @example
-   * const obj = parse('{"a": 1 // comment on a}')
+   * const obj = parse('{\n  "a": 1 // comment on a\n}')
    *
    * // Remove comment after 'a'
    * removeComments(obj, { where: 'after', key: 'a' })
-   *
-   * @example
-   * // Remove non-property comment
-   * removeComments(obj, { where: 'before-all' })
    */
   removeComments (target, {
     where,
@@ -490,8 +575,8 @@ module.exports = {
    * @param {Object} [location] The comment location to remove blank lines from.
    * @param {string} location.where The comment position (e.g., 'before',
    *   'after', 'before-all', etc.).
-   * @param {string} [location.key] The property key for property-specific
-   *   comments. Omit for non-property comments.
+   * @param {string|number} [location.key] The property key for
+   *   property-specific comments. Omit for non-property comments.
    *
    * @throws {TypeError} If target is not an object.
    * @throws {RangeError} If where parameter is invalid or incompatible with key.

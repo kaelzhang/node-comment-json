@@ -191,3 +191,66 @@ test('assign: should keep `__proto__` as a normal property', t => {
   t.is(picked.admin, undefined)
   t.is(stringify(picked, null, 2), code)
 })
+
+test('comment helpers support key 0 and empty-string key ""', t => {
+  const {moveComments, removeComments, removeBlankLines} = require('..')
+
+  const arr = parse('[\n  // zero\n  0,\n  // one\n  1\n]')
+  removeComments(arr, {where: 'before', key: 0})
+  t.is(stringify(arr, null, 2), '[\n  0,\n  // one\n  1\n]')
+
+  const arr2 = parse('[\n  0,\n  // one\n  1\n]')
+  moveComments(arr2, arr2, {where: 'before', key: 1}, {where: 'before', key: 0})
+  t.is(stringify(arr2, null, 2), '[\n  // one\n  0,\n  1\n]')
+
+  const obj = parse('{\n  // empty\n  "": 1\n}')
+  removeComments(obj, {where: 'before', key: ''})
+  t.is(stringify(obj, null, 2), '{\n  "": 1\n}')
+
+  const arrBlank = parse('[\n\n  0\n]')
+  removeBlankLines(arrBlank, {where: 'before', key: 0})
+  t.is(stringify(arrBlank, null, 2), '[\n  0\n]')
+})
+
+test('assign clones comment arrays, copies raw string literals, and ignores inherited symbols', t => {
+  const {removeBlankLines} = require('..')
+  const src = parse('{\n  // c\n\n  "a": "\\u00A0"\n}')
+  const dst = assign({}, src)
+
+  // Mutating dst must not mutate src
+  removeBlankLines(dst)
+  t.is(stringify(src, null, 2), '{\n  // c\n\n  "a": "\\u00A0"\n}')
+  t.is(stringify(dst, null, 2), '{\n  // c\n  "a": "\\u00A0"\n}')
+
+  // Prototype-inherited comments must not leak into assign()
+  const parent = parse('// inherited\n{\n  "x": 1\n}')
+  const child = Object.create(parent)
+  child.y = 2
+  t.is(stringify(assign({}, child), null, 2), '{\n  "y": 2\n}')
+})
+
+test('removeBlankLines handles circular references without stack overflow', t => {
+  const {removeBlankLines} = require('..')
+  const obj = parse('{\n  // c\n\n  "a": 1\n}')
+  obj.self = obj
+  t.notThrows(() => removeBlankLines(obj))
+  delete obj.self
+  t.is(stringify(obj, null, 2), '{\n  // c\n  "a": 1\n}')
+})
+
+test('moveComments does not treat falsy primitives as source and preserves comments on non-array target slot', t => {
+  const {moveComments} = require('..')
+  const src = parse('{\n  // c\n  "a": 1\n}')
+  moveComments(src, false, {where: 'before', key: 'a'}, {where: 'after', key: 'a'})
+  t.true(Object.hasOwn(src, Symbol.for('before:a')))
+  t.false(Object.hasOwn(src, Symbol.for('after:a')))
+
+  const dst = {}
+  Object.defineProperty(dst, Symbol.for('before:b'), {
+    value: undefined,
+    writable: true,
+    configurable: true
+  })
+  moveComments(src, dst, {where: 'before', key: 'a'}, {where: 'before', key: 'b'})
+  t.is(dst[Symbol.for('before:b')][0].value, ' c')
+})

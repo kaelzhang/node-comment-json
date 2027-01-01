@@ -380,3 +380,92 @@ test('concat', t => {
 
   t.is(stringify(new CommentArray().concat()), '[]')
 })
+
+test('CommentArray.splice edge cases: in-place replace, zombies, return comments, clamped args', t => {
+  // offset === 0 (in-place replacement) must not wipe following comments
+  const s1 = parse('[\n  // 0\n  0,\n  // 1\n  1,\n  // 2\n  2\n]')
+  const removed = s1.splice(0, 1, 99)
+  t.is(stringify(s1, null, 2), '[\n  99,\n  // 1\n  1,\n  // 2\n  2\n]')
+  t.is(stringify(removed, null, 2), '[\n  // 0\n  0\n]')
+
+  // Truncation must clear deleted comments so push() does not resurrect them
+  const s2 = parse('[\n  // 0\n  0,\n  // 1\n  1,\n  // 2\n  2\n]')
+  s2.splice(1)
+  s2.push(99)
+  t.is(stringify(s2, null, 2), '[\n  // 0\n  0,\n  99\n]')
+
+  // Deleting an annotated item before an unannotated item must not leak comment
+  const s3 = parse('[\n  // 0\n  "a",\n  "b",\n  // 2\n  "c"\n]')
+  s3.splice(0, 1)
+  t.is(stringify(s3, null, 2), '[\n  "b",\n  // 2\n  "c"\n]')
+
+  // Clamped / non-integer / negative / undefined arguments
+  const a4 = parse('[\n  // 0\n  0,\n  // 1\n  1\n]')
+  a4.splice(0, undefined, 'x')
+  t.is(stringify(a4, null, 2), '[\n  "x",\n  // 0\n  0,\n  // 1\n  1\n]')
+
+  const a5 = parse('[\n  // 0\n  0,\n  // 1\n  1\n]')
+  a5.splice(1, - 5, 'y')
+  t.is(stringify(a5, null, 2), '[\n  // 0\n  0,\n  "y",\n  // 1\n  1\n]')
+
+  const a6 = parse('[\n  // 0\n  0,\n  // 1\n  1\n]')
+  a6.splice(- 100, 1)
+  t.is(stringify(a6, null, 2), '[\n  // 1\n  1\n]')
+})
+
+test('CommentArray.slice edge cases: Infinity, negative overflow, NaN, string args', t => {
+  const arr = parse('[\n  // 0\n  0,\n  // 1\n  1\n]')
+  const expected = '[\n  // 0\n  0,\n  // 1\n  1\n]'
+
+  t.is(stringify(arr.slice(0, Infinity), null, 2), expected)
+  t.is(stringify(arr.slice(- 100), null, 2), expected)
+  t.is(stringify(arr.slice(NaN), null, 2), expected)
+  t.is(stringify(arr.slice('0', '2'), null, 2), expected)
+})
+
+test('CommentArray.concat edge cases: zero-arg clone and Symbol.isConcatSpreadable', t => {
+  const arr = parse('[\n  // 0\n  0,\n  // 1\n  1\n]')
+  t.is(stringify(arr.concat(), null, 2), '[\n  // 0\n  0,\n  // 1\n  1\n]')
+
+  const nonSpreadable = parse('[\n  // inner\n  2\n]')
+  nonSpreadable[Symbol.isConcatSpreadable] = false
+  const tail = parse('[\n  // tail\n  3\n]')
+  const combined = arr.concat(nonSpreadable, tail)
+  t.is(
+    stringify(combined, null, 2),
+    '[\n  // 0\n  0,\n  // 1\n  1,\n  [\n    // inner\n    2\n  ],\n  // tail\n  3\n]'
+  )
+})
+
+test('CommentArray.sort: reentrancy, undefined ordering, sparse holes, invalid compareFn', t => {
+  t.throws(() => new CommentArray(3, 1, 2).sort(123), {instanceOf: TypeError})
+
+  const withUndef = new CommentArray(undefined, 'z', 'a')
+  withUndef.sort()
+  t.deepEqual(Array.from(withUndef), ['a', 'z', undefined])
+
+  // Sparse hole stays at the end
+  const sparse = new CommentArray(3)
+  sparse[0] = 'b'
+  sparse[2] = 'a'
+  sparse.sort()
+  t.is(sparse[0], 'a')
+  t.is(sparse[1], 'b')
+  t.false(2 in sparse)
+
+  // Reentrant sort inside compareFn must not corrupt outer comment mapping
+  const a = parse('[\n  // a0\n  3,\n  // a1\n  1,\n  // a2\n  2\n]')
+  const b = parse('[\n  // b0\n  2,\n  // b1\n  1\n]')
+  a.sort((x, y) => {
+    b.sort((u, v) => u - v)
+    return x - y
+  })
+  t.is(stringify(a, null, 2), '[\n  // a1\n  1,\n  // a2\n  2,\n  // a0\n  3\n]')
+  t.is(stringify(b, null, 2), '[\n  // b1\n  1,\n  // b0\n  2\n]')
+})
+
+test('CommentArray preserves raw string literals across reverse and splice', t => {
+  const arr = parse('[\n  "\\u00A0",\n  "plain"\n]')
+  arr.reverse()
+  t.is(stringify(arr, null, 2), '[\n  "plain",\n  "\\u00A0"\n]')
+})
