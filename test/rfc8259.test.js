@@ -104,8 +104,11 @@ test('RFC 8259: reject non-RFC whitespace and malformed comments', t => {
     '\u2028{}',
     '/* unclosed comment',
     '/ invalid slash',
+    '/',
     '// only comment',
-    '1 2'
+    '1 2',
+    '{"a" 1}',
+    '[1 2]'
   ]
 
   for (const input of invalid) {

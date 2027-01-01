@@ -483,4 +483,52 @@ test('CommentArray preserves raw string literals across reverse and splice', t =
   const arr = parse('[\n  "\\u00A0",\n  "plain"\n]')
   arr.reverse()
   t.is(stringify(arr, null, 2), '[\n  "plain",\n  "\\u00A0"\n]')
+
+  // No-arg splice is a no-op
+  t.deepEqual(Array.from(arr.splice()), [])
+
+  // splice with raw string literals before, inside, and after deleted range
+  const arr2 = parse('[\n  "\\u0061",\n  "\\u0062",\n  "\\u0063"\n]')
+  const removed = arr2.splice(1, 1)
+  t.is(stringify(removed, null, 2), '[\n  "\\u0062"\n]')
+  t.is(stringify(arr2, null, 2), '[\n  "\\u0061",\n  "\\u0063"\n]')
+
+  // pop and shift with raw string literals
+  const arr3 = parse('[\n  "\\u0061",\n  "\\u0062"\n]')
+  arr3.pop()
+  t.is(stringify(arr3, null, 2), '[\n  "\\u0061"\n]')
+
+  const arr4 = parse('[\n  "\\u0061",\n  "\\u0062"\n]')
+  arr4.shift()
+  t.is(stringify(arr4, null, 2), '[\n  "\\u0062"\n]')
+})
+
+test('CommentArray metadata edge cases: non-indexed symbols, -Infinity slice, equal/short sort', t => {
+  const {set_raw_string_literal} = require('../src/common')
+
+  const arr = parse('[\n  // 0\n  "a",\n  // 1\n  "a"\n]')
+  arr[Symbol('local')] = 1
+  arr[Symbol.for('before')] = [{type: 'LineComment', value: ' top', inline: false}]
+  arr[Symbol.for('unknown:0')] = []
+  arr[Symbol.for('before:notanint')] = []
+  arr[Symbol.for('before:99')] = 'non-array'
+  arr[Symbol.for('after:0')] = 'non-array'
+  set_raw_string_literal(arr, 'nonint', '"x"')
+
+  // slice with -Infinity and partial range (exercises non-array comment value & out-of-range skip)
+  const s1 = arr.slice(- Infinity)
+  t.is(s1.length, 2)
+  const s2 = arr.slice(0, 1)
+  t.is(s2.length, 1)
+
+  // reverse & sort preserve out-of-bounds indexed symbols cleanly
+  arr.reverse()
+  arr.sort()
+  t.is(arr[Symbol.for('before:99')], 'non-array')
+
+  // sort on length <= 1
+  const single = new CommentArray(1)
+  t.is(single.sort(), single)
+  const empty = new CommentArray()
+  t.is(empty.sort(), empty)
 })

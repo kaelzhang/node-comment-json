@@ -262,9 +262,7 @@ class CommentArray extends Array {
       ? length
       : clamp_index(before, length)
 
-    if (end > start) {
-      copy_range_metadata(array, this, start, end, - start)
-    }
+    copy_range_metadata(array, this, start, end, - start)
 
     return array
   }

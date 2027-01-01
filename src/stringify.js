@@ -63,10 +63,7 @@ const slots_of = (slots, tag) => slots
 const number_value_of = Number.prototype.valueOf
 const string_value_of = String.prototype.valueOf
 const boolean_value_of = Boolean.prototype.valueOf
-const bigint_value_of = typeof BigInt === 'function'
-  ? BigInt.prototype.valueOf
-  // istanbul ignore next
-  : null
+const bigint_value_of = BigInt.prototype.valueOf
 
 const is_boxed_number = subject => {
   try {
@@ -96,9 +93,6 @@ const is_boxed_boolean = subject => {
 }
 
 const is_boxed_bigint = subject => {
-  if (!bigint_value_of) {
-    return false
-  }
   try {
     bigint_value_of.call(subject)
     return true

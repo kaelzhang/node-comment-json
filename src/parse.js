@@ -159,8 +159,6 @@ const internalize = (root_value, root_source, reviver, sources) => {
       }
     }
   }
-
-  return root['']
 }
 
 class Parser {

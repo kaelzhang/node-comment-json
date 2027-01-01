@@ -239,9 +239,33 @@ test('removeBlankLines handles circular references without stack overflow', t =>
   const {removeBlankLines} = require('..')
   const obj = parse('{\n  // c\n\n  "a": 1\n}')
   obj.self = obj
+  const shared = parse('{\n  // s\n\n  "x": 1\n}')
+  obj.left = shared
+  obj.right = shared
   t.notThrows(() => removeBlankLines(obj))
   delete obj.self
+  delete obj.left
+  delete obj.right
   t.is(stringify(obj, null, 2), '{\n  // c\n  "a": 1\n}')
+  t.is(stringify(shared, null, 2), '{\n  // s\n  "x": 1\n}')
+})
+
+test('assign handles non-array comment slots and falsy non-property slots', t => {
+  const src = {a: 1}
+  Object.defineProperty(src, Symbol.for('before:a'), {
+    value: null,
+    writable: true,
+    configurable: true
+  })
+  Object.defineProperty(src, Symbol.for('before-all'), {
+    value: null,
+    writable: true,
+    configurable: true
+  })
+
+  const dst = assign({}, src)
+  t.is(dst[Symbol.for('before:a')], null)
+  t.false(Object.hasOwn(dst, Symbol.for('before-all')))
 })
 
 test('moveComments does not treat falsy primitives as source and preserves comments on non-array target slot', t => {

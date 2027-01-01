@@ -594,12 +594,21 @@ test('stringify should fallback to native escaping when string value changed', t
 })
 
 test('raw string literal helpers should ignore invalid host and key', t => {
+  const {
+    delete_raw_string_literal,
+    get_raw_string_literal_map
+  } = require('../src/common')
+
   set_raw_string_literal(null, 'a', '"foo"')
   set_raw_string_literal({}, null, '"foo"')
   set_raw_string_literal({}, 'a', null)
 
   t.is(get_raw_string_literal(null, 'a'), undefined)
   t.is(get_raw_string_literal({}, null), undefined)
+  t.is(get_raw_string_literal_map(null), null)
+
+  delete_raw_string_literal(null, 'a')
+  delete_raw_string_literal({}, null)
 
   const holder = {}
   set_raw_string_literal(holder, 0, '"bar"')
@@ -717,6 +726,7 @@ test('stringify normalizes space parameter per ECMA-262', t => {
   t.is(stringify(parse('{\n  // c\n  "a": 1\n}'), null, new Number(2)), '{\n  // c\n  "a": 1\n}')
   // eslint-disable-next-line no-new-wrappers
   t.is(stringify(parse('{\n  // c\n  "a": 1\n}'), null, new String('  ')), '{\n  // c\n  "a": 1\n}')
+  t.is(stringify({a: 1}, null, {}), '{"a":1}')
 })
 
 test('stringify fixes after-colon indent, trailing after-value comments, array key type, and tag spoofing', t => {

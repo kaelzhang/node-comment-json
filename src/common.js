@@ -169,10 +169,6 @@ const set_property = (target, key, value) => {
 // `Symbol.for()` for absent keys (prevents unbounded global symbol table growth
 // and ignores inherited prototype symbols).
 const read_comment_slots = host => {
-  if (!is_object(host)) {
-    return null
-  }
-
   const symbols = Object.getOwnPropertySymbols(host)
   if (!symbols.length) {
     return null
@@ -196,32 +192,7 @@ const clone_comments = comments => Array.isArray(comments)
   ? comments.slice()
   : comments
 
-const copy_comments_by_kind = (
-  target, source, target_key, source_key, prefix, remove_source
-) => {
-  const source_prop = symbol(prefix, source_key)
-  if (!Object.hasOwn(source, source_prop)) {
-    return
-  }
-
-  const target_prop = target_key === source_key
-    ? source_prop
-    : symbol(prefix, target_key)
-
-  const comments = remove_source
-    ? source[source_prop]
-    : clone_comments(source[source_prop])
-
-  define(target, target_prop, comments)
-
-  if (remove_source && (target !== source || target_prop !== source_prop)) {
-    delete source[source_prop]
-  }
-}
-
-const copy_comments = (
-  target, source, target_key, source_key, remove_source
-) => {
+const copy_comments = (target, source, target_key, source_key) => {
   const slots = read_comment_slots(source)
   if (!slots) {
     return
@@ -233,8 +204,10 @@ const copy_comments = (
       return
     }
 
-    copy_comments_by_kind(
-      target, source, target_key, source_key, prefix, remove_source
+    define(
+      target,
+      symbol(prefix, target_key),
+      clone_comments(slots.get(slot_name))
     )
   })
 }
@@ -354,11 +327,10 @@ const remove_blank_lines_deep = root => {
   }
 }
 
+// For backward compatibility, since JSON.isRawJSON is not supported in node < 21
+/* istanbul ignore next */
 const is_raw_json = typeof JSON.isRawJSON === 'function'
-  // For backward compatibility,
-  // since JSON.isRawJSON is not supported in node < 21
   ? JSON.isRawJSON
-  // istanbul ignore next
   : () => false
 
 module.exports = {
