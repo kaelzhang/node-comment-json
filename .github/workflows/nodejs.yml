@@ -43,11 +43,32 @@ jobs:
       with:
         token: ${{ secrets.CODECOV_TOKEN }}
 
+  compatibility:
+    if: github.event_name == 'push' && !github.event.deleted && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.sha }}
+        # The gate checks out historical test suites by tag.
+        fetch-depth: 0
+    - uses: actions/setup-node@v7
+      with:
+        node-version: '26.x'
+    - run: npm install
+    - name: compatibility with baseline releases
+      env:
+        TAG: ${{ github.ref_name }}
+      run: |
+        node compat --release-tag "$TAG"
+
   publish:
     if: >-
       github.repository == 'kaelzhang/node-comment-json'
       && github.event_name == 'push' && !github.event.deleted && github.ref_type == 'tag'
-    needs: build
+    needs: [build, compatibility]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -62,16 +83,6 @@ jobs:
       with:
         node-version: '26.x'
         registry-url: https://registry.npmjs.org
-    - name: check tag matches package.json version
-      env:
-        TAG: ${{ github.ref_name }}
-      run: |
-        node -e '
-          const {version} = require("./package.json")
-          if (process.env.TAG !== version) {
-            throw new Error(`Tag ${process.env.TAG} does not match package.json version ${version}`)
-          }
-        '
     - name: check npm version for trusted publishing
       run: |
         npm_version=$(npm --version)

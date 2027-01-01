@@ -10,6 +10,7 @@
     "test:ts": "tsc -b test/ts/tsconfig.build.json && node test/ts/test-ts.js",
     "test:node": "cross-env NODE_DEBUG=comment-json nyc ava --timeout=10s --verbose",
     "test:dev": "npm run test:only && npm run report:dev",
+    "compat": "node compat",
     "lint": "eslint .",
     "fix": "eslint . --fix",
     "posttest": "npm run report",
