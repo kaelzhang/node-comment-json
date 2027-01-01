@@ -125,7 +125,7 @@ const symbol_checked = (prefix, key) => {
   if (key !== UNDEFINED) {
     if (!is_string(key) && !is_number(key)) {
       throw new RangeError(
-        `Unsupported comment position ${prefix} with key ${key}`
+        `Unsupported comment position ${prefix} with key ${String(key)}`
       )
     }
 
@@ -134,7 +134,7 @@ const symbol_checked = (prefix, key) => {
     }
 
     throw new RangeError(
-      `Unsupported comment position ${prefix} with key ${key}`
+      `Unsupported comment position ${prefix} with key ${String(key)}`
     )
   }
 

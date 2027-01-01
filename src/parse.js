@@ -81,57 +81,61 @@ const internalize = (root_value, root_source, reviver, sources) => {
   const root = {'': root_value}
   if (root_source !== UNDEFINED) {
     const map = new Map()
-    map.set('', root_source)
+    map.set('', {source: root_source, value: root_value})
     sources.set(root, map)
   }
 
   const stack = [{
     holder: root,
     key: '',
-    value: root_value,
+    value: UNDEFINED,
     visited: false
   }]
 
   while (stack.length) {
     const item = stack[stack.length - 1]
-    const {holder, key, value} = item
+    const {holder, key} = item
 
-    if (!item.visited && is_object(value)) {
+    if (!item.visited) {
+      const value = holder[key]
+      item.value = value
       item.visited = true
 
-      if (Array.isArray(value)) {
-        for (let i = value.length - 1; i >= 0; i --) {
-          stack.push({
-            holder: value,
-            key: String(i),
-            value: value[i],
-            visited: false
-          })
+      if (is_object(value)) {
+        if (Array.isArray(value)) {
+          for (let i = value.length - 1; i >= 0; i --) {
+            stack.push({
+              holder: value,
+              key: String(i),
+              value: UNDEFINED,
+              visited: false
+            })
+          }
+        } else {
+          const keys = Object.keys(value)
+          for (let i = keys.length - 1; i >= 0; i --) {
+            stack.push({
+              holder: value,
+              key: keys[i],
+              value: UNDEFINED,
+              visited: false
+            })
+          }
         }
-      } else {
-        const keys = Object.keys(value)
-        for (let i = keys.length - 1; i >= 0; i --) {
-          const k = keys[i]
-          stack.push({
-            holder: value,
-            key: k,
-            value: value[k],
-            visited: false
-          })
-        }
-      }
 
-      continue
+        continue
+      }
     }
 
     stack.pop()
 
+    const {value} = item
     const source_map = sources.get(holder)
-    const source = source_map && source_map.has(key)
+    const snap = source_map && source_map.has(key)
       ? source_map.get(key)
       : UNDEFINED
-    const context = source !== UNDEFINED
-      ? {source}
+    const context = !is_object(value) && snap && Object.is(value, snap.value)
+      ? {source: snap.source}
       : {}
 
     const revived = reviver.call(holder, key, value, context)
@@ -148,9 +152,9 @@ const internalize = (root_value, root_source, reviver, sources) => {
       delete_raw_string_literal(holder, key)
     } else if (holder === root) {
       return revived
-    } else if (revived !== value) {
+    } else {
       set_property(holder, key, revived)
-      if (typeof revived !== 'string') {
+      if (!Object.is(revived, value)) {
         delete_raw_string_literal(holder, key)
       }
     }
@@ -192,7 +196,7 @@ class Parser {
     this.top_level_raw_string = UNDEFINED
   }
 
-  record_source (host, key, source) {
+  record_source (host, key, source, value) {
     if (!this.sources) {
       return
     }
@@ -204,7 +208,7 @@ class Parser {
     }
 
     if (source !== UNDEFINED) {
-      map.set(String(key), source)
+      map.set(String(key), {source, value})
     } else {
       map.delete(String(key))
     }
@@ -419,6 +423,9 @@ class Parser {
       const tt = this.type()
 
       if (tt === CURLY_BRACKET_OPEN) {
+        if (this.last_prop !== UNDEFINED) {
+          delete_raw_string_literal(this.comments_host, this.last_prop)
+        }
         this.next()
         const obj = {}
         this.set_comments_host(obj)
@@ -434,6 +441,9 @@ class Parser {
       }
 
       if (tt === BRACKET_OPEN) {
+        if (this.last_prop !== UNDEFINED) {
+          delete_raw_string_literal(this.comments_host, this.last_prop)
+        }
         this.next()
         const array = new CommentArray()
         this.set_comments_host(array)
@@ -486,10 +496,10 @@ class Parser {
       if (completed !== null) {
         if (frame.kind === FRAME_OBJECT) {
           set_property(frame.container, frame.key, completed.value)
-          this.record_source(frame.container, frame.key, completed.source)
+          this.record_source(frame.container, frame.key, completed.source, completed.value)
         } else {
           frame.container[frame.index] = completed.value
-          this.record_source(frame.container, frame.index, completed.source)
+          this.record_source(frame.container, frame.index, completed.source, completed.value)
           frame.index ++
         }
 

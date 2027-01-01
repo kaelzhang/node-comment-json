@@ -25,6 +25,14 @@ const to_integer_or_infinity = value => {
   return Math.trunc(num)
 }
 
+const to_length = value => {
+  const len = to_integer_or_infinity(value)
+  if (len <= 0) {
+    return 0
+  }
+  return Math.min(len, Number.MAX_SAFE_INTEGER)
+}
+
 const clamp_index = (value, length) => {
   const relative = to_integer_or_infinity(value)
   if (relative === - Infinity) {
@@ -292,23 +300,25 @@ class CommentArray extends Array {
   }
 
   concat (...items) {
-    let {length} = this
     const ret = super.concat(...items)
+    const self_spreadable = is_concat_spreadable(this)
+    let length = self_spreadable ? to_length(this.length) : 1
 
-    copy_range_metadata(ret, this, 0, length, 0)
+    if (self_spreadable) {
+      copy_range_metadata(ret, this, 0, length, 0)
+    }
 
     items.forEach(item => {
       const prev = length
       const spreadable = is_concat_spreadable(item)
-      length += spreadable
-        ? Number(item.length) || 0
-        : 1
+      const item_length = spreadable ? to_length(item.length) : 1
+      length += item_length
 
       if (!spreadable || !(item instanceof CommentArray)) {
         return
       }
 
-      copy_range_metadata(ret, item, 0, item.length, prev)
+      copy_range_metadata(ret, item, 0, item_length, prev)
     })
 
     return ret

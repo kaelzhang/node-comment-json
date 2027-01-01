@@ -810,4 +810,66 @@ test('parse handles CR line counts, U+2028 in line comments, non-string errors, 
   const dup = parser.parse('{"a": "\\u00A0", "a": 1}')
   dup.a = '\u00A0'
   t.is(parser.stringify(dup, null, 2), '{\n  "a": "\u00A0"\n}')
+
+  // Duplicate key overwriting string with object/array also clears stale raw string literal
+  const dupObj = parser.parse('{"a": "\\u0061", "a": {}}')
+  dupObj.a = 'a'
+  t.is(parser.stringify(dupObj, null, 2), '{\n  "a": "a"\n}')
+})
+
+test('reviver live sibling mutations, SameValue context.source, and writeback match JSON.parse', t => {
+  // Sibling value modified: sees new value, no stale context.source
+  const r1 = parser.parse('{"a": 1, "b": 2}', function rev (k, v, ctx) {
+    if (k === 'a') {
+      this.b = 99
+    }
+    if (k === 'b') {
+      return [v, 'source' in ctx]
+    }
+    return v
+  })
+  t.deepEqual(r1, {a: 1, b: [99, false]})
+
+  // Sibling primitive replaced by nested object: new subtree is traversed
+  const r2 = parser.parse('{"a": 1, "b": 2}', function rev (k, v) {
+    if (k === 'a') {
+      this.b = {nested: 42}
+    }
+    return k === 'nested' ? v + 1 : v
+  })
+  t.deepEqual(r2, {a: 1, b: {nested: 43}})
+
+  // Deleted sibling is not resurrected
+  const r3 = parser.parse('{"a": 1, "b": 2}', function rev (k, v) {
+    if (k === 'a') {
+      delete this.b
+    }
+    if (k === 'b') {
+      return v === undefined ? undefined : v + 1
+    }
+    return v
+  })
+  t.deepEqual(r3, {a: 1})
+  t.false('b' in r3)
+
+  // Mutating this[key] and returning original v writes back v
+  const r4 = parser.parse('{"a": 1}', function rev (k, v) {
+    if (k === 'a') {
+      this.a = 99
+    }
+    return v
+  })
+  t.deepEqual(r4, {a: 1})
+
+  // -0 replaced by +0 drops context.source per Object.is (SameValue)
+  const r5 = parser.parse('{"a": 1, "b": -0}', function rev (k, v, ctx) {
+    if (k === 'a') {
+      this.b = 0
+    }
+    if (k === 'b') {
+      return [v, 'source' in ctx]
+    }
+    return v
+  })
+  t.deepEqual(r5, {a: 1, b: [0, false]})
 })

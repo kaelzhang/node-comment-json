@@ -210,6 +210,12 @@ test('comment helpers support key 0 and empty-string key ""', t => {
   const arrBlank = parse('[\n\n  0\n]')
   removeBlankLines(arrBlank, {where: 'before', key: 0})
   t.is(stringify(arrBlank, null, 2), '[\n  0\n]')
+
+  // Symbol key throws RangeError (not TypeError from template interpolation)
+  t.throws(
+    () => removeComments({}, {where: 'before', key: Symbol('x')}),
+    {instanceOf: RangeError}
+  )
 })
 
 test('assign clones comment arrays, copies raw string literals, and ignores inherited symbols', t => {

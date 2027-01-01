@@ -109,7 +109,7 @@ export interface Location {
 export type Reviver = (
   k: string,
   v: unknown,
-  context?: { source?: string }
+  context: { source?: string }
 ) => unknown
 
 export interface ParseOptions {

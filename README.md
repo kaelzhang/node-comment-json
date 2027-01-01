@@ -30,8 +30,8 @@ The usage of `comment-json` is exactly the same as the vanilla [`JSON`](https://
 - API reference
   - [parse](#parse)
   - [stringify](#stringify)
-  - [assign](#assigntarget-object-source-object-keys-array)
-  - [moveComments](#movecommentssource-object-target-object-from-object-to-object-override-boolean)
+  - [assign](#assigntarget-object-source-object-keys-arraystring--number)
+  - [moveComments](#movecommentssource-object-target-object--null--undefined-from-commentposition-to-commentposition-override-boolean)
   - [removeComments](#removecommentstarget-object-location-object)
   - [removeBlankLines](#removeblanklinestarget-object-location-object)
   - [CommentArray](#commentarray)
@@ -485,7 +485,7 @@ console.log(stringify(result)) // {"a":1}
 console.log(stringify(result, null, 2)) // is the same as `code`
 ```
 
-## assign(target: object, source?: object, keys?: Array<string>)
+## assign(target: object, source?: object, keys?: Array<string | number>)
 
 - **target** `object` the target object
 - **source?** `object` the source object. This parameter is optional but it is silly to not pass this argument.
@@ -670,7 +670,7 @@ moveComments(obj, obj,
 - **target** `object` The target object to remove comments from.
 - **location** `object` The comment location to remove.
   - **location.where** `CommentPrefix` The comment position (e.g., 'before', 'after', 'before-all', etc.).
-  - **location.key?** `string` The property key for property-specific comments. Omit for non-property comments.
+  - **location.key?** `string | number` The property key or array index for property-specific comments. Omit for non-property comments.
 
 This method is used to remove comments from a specific location within objects. It's useful for cleaning up comments or removing unwanted comment annotations.
 
@@ -721,7 +721,7 @@ console.log(stringify(obj, null, 2))
 - **target** `object` The target object to remove blank lines from.
 - **location?** `object` Optional specific comment location to clean.
   - **location.where** `CommentPrefix` The comment position (e.g., 'before', 'after', 'before-all', etc.).
-  - **location.key?** `string` The property key for property-specific comments. Omit for non-property comments.
+  - **location.key?** `string | number` The property key or array index for property-specific comments. Omit for non-property comments.
 
 This method removes only `BlankLine` tokens. Real comments stay in place.
 

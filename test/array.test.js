@@ -435,6 +435,21 @@ test('CommentArray.concat edge cases: zero-arg clone and Symbol.isConcatSpreadab
     stringify(combined, null, 2),
     '[\n  // 0\n  0,\n  // 1\n  1,\n  [\n    // inner\n    2\n  ],\n  // tail\n  3\n]'
   )
+
+  // Self non-spreadable and custom spreadable with negative length
+  const selfNonSpreadable = parse('[\n  // s0\n  1,\n  // s1\n  2\n]')
+  selfNonSpreadable[Symbol.isConcatSpreadable] = false
+  const c1 = selfNonSpreadable.concat(parse('[\n  // t0\n  3\n]'))
+  t.is(
+    stringify(c1, null, 2),
+    '[\n  [\n    // s0\n    1,\n    // s1\n    2\n  ],\n  // t0\n  3\n]'
+  )
+
+  const c2 = parse('[\n  // a\n  1\n]').concat(
+    {[Symbol.isConcatSpreadable]: true, length: - 1},
+    parse('[\n  // b\n  2\n]')
+  )
+  t.is(stringify(c2, null, 2), '[\n  // a\n  1,\n  // b\n  2\n]')
 })
 
 test('CommentArray.sort: reentrancy, undefined ordering, sparse holes, invalid compareFn', t => {
