@@ -44,6 +44,12 @@ const SUBJECTS = [
   {
     foo: '"',
     bar: '\b'
+  },
+  {
+    // eslint-disable-next-line no-new-wrappers
+    a: new Boolean(false),
+    // eslint-disable-next-line no-new-wrappers
+    b: [new Number(1), new String('foo')]
   }
 ]
 
@@ -491,4 +497,11 @@ test('raw string literal helpers should ignore invalid host and key', t => {
 
   t.is(get_raw_string_literal(holder, 0), '"bar"')
   t.is(get_raw_string_literal(holder, '0'), '"bar"')
+})
+
+test('should stringify a parsed primitive that is used as a property', t => {
+  const parsed = parse('{"a": false}')
+  parsed.a = parse('true')
+
+  t.is(stringify(parsed, null, 2), '{\n  "a": true\n}')
 })
