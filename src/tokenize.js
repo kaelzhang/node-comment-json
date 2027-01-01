@@ -56,7 +56,14 @@ CHAR_FLAGS[0x75] |= FLAG_ESCAPE
 
 const is_digit = c => c < 128 && (CHAR_FLAGS[c] & FLAG_DIGIT) !== 0
 const is_hex = c => c < 128 && (CHAR_FLAGS[c] & FLAG_HEX) !== 0
+const is_newline = c => c === 0x0A || c === 0x0D
 const is_line_terminator = c => c === 0x0A || c === 0x0D || c === 0x2028 || c === 0x2029
+
+const MAX_ERROR_PREVIEW = 64
+
+const preview_code = code => code.length > MAX_ERROR_PREVIEW
+  ? `${code.slice(0, MAX_ERROR_PREVIEW)}...`
+  : code
 
 const create_syntax_error = (message, line, column) => {
   const error = new SyntaxError(message)
@@ -66,7 +73,7 @@ const create_syntax_error = (message, line, column) => {
 }
 
 const unexpected_token = (code, char, line, column) => create_syntax_error(
-  `Unexpected token '${char}', "${code}" is not valid JSON`,
+  `Unexpected token '${char}', "${preview_code(code)}" is not valid JSON`,
   line,
   column
 )
@@ -86,7 +93,7 @@ const unexpected_end = (line, column) => create_syntax_error(
  * @param {string} code The JSON string with optional comments to tokenize.
  * @returns {Array<object>} Array of token objects with type, value, and loc.
  */
-const tokenize = code => {
+const tokenize_with_meta = code => {
   if (typeof code !== 'string') {
     throw new TypeError('Input must be a string')
   }
@@ -229,7 +236,7 @@ const tokenize = code => {
       if (next_ch === 0x2F) {
         i += 2
         const content_start = i
-        while (i < length && !is_line_terminator(code.charCodeAt(i))) {
+        while (i < length && !is_newline(code.charCodeAt(i))) {
           i ++
         }
 
@@ -395,9 +402,16 @@ const tokenize = code => {
     throw unexpected_token(code, code[start], start_line, start_col)
   }
 
-  return tokens
+  return {
+    tokens,
+    line_count: line
+  }
 }
 
+const tokenize = code => tokenize_with_meta(code).tokens
+
 module.exports = {
-  tokenize
+  tokenize,
+  tokenize_with_meta,
+  preview_code
 }

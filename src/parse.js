@@ -1,6 +1,10 @@
 // JSON / JSONC iterative parser with full comment & blank-line preservation
 
-const {tokenize} = require('./tokenize')
+const {
+  tokenize,
+  tokenize_with_meta,
+  preview_code
+} = require('./tokenize')
 
 const {
   CommentArray
@@ -29,11 +33,14 @@ const {
   COMMA,
 
   UNDEFINED,
+  TOP_LEVEL_RAW_KEY,
 
   is_object,
   define,
   set_property,
+  delete_prop_comments,
   set_raw_string_literal,
+  delete_raw_string_literal,
   assign_non_prop_comments
 } = require('./common')
 
@@ -66,6 +73,92 @@ const normalize_parse_options = options => {
   }
 }
 
+// Iterative post-order ECMA-262 InternalizeJSONProperty traversal.
+// Binds `this` to `holder`, passes string keys (including array indices),
+// deletes properties/slots when reviver returns `undefined`, and supplies
+// `{source}` context for primitive values.
+const internalize = (root_value, root_source, reviver, sources) => {
+  const root = {'': root_value}
+  if (root_source !== UNDEFINED) {
+    const map = new Map()
+    map.set('', root_source)
+    sources.set(root, map)
+  }
+
+  const stack = [{
+    holder: root,
+    key: '',
+    value: root_value,
+    visited: false
+  }]
+
+  while (stack.length) {
+    const item = stack[stack.length - 1]
+    const {holder, key, value} = item
+
+    if (!item.visited && is_object(value)) {
+      item.visited = true
+
+      if (Array.isArray(value)) {
+        for (let i = value.length - 1; i >= 0; i --) {
+          stack.push({
+            holder: value,
+            key: String(i),
+            value: value[i],
+            visited: false
+          })
+        }
+      } else {
+        const keys = Object.keys(value)
+        for (let i = keys.length - 1; i >= 0; i --) {
+          const k = keys[i]
+          stack.push({
+            holder: value,
+            key: k,
+            value: value[k],
+            visited: false
+          })
+        }
+      }
+
+      continue
+    }
+
+    stack.pop()
+
+    const source_map = sources.get(holder)
+    const source = source_map && source_map.has(key)
+      ? source_map.get(key)
+      : UNDEFINED
+    const context = source !== UNDEFINED
+      ? {source}
+      : {}
+
+    const revived = reviver.call(holder, key, value, context)
+
+    if (revived === UNDEFINED) {
+      if (holder === root) {
+        return UNDEFINED
+      }
+
+      delete holder[key]
+      if (!Array.isArray(holder)) {
+        delete_prop_comments(holder, key)
+      }
+      delete_raw_string_literal(holder, key)
+    } else if (holder === root) {
+      return revived
+    } else if (revived !== value) {
+      set_property(holder, key, revived)
+      if (typeof revived !== 'string') {
+        delete_raw_string_literal(holder, key)
+      }
+    }
+  }
+
+  return root['']
+}
+
 class Parser {
   constructor (code, reviver, options) {
     const {
@@ -73,10 +166,12 @@ class Parser {
       no_blank_lines
     } = normalize_parse_options(options)
 
+    const {tokens, line_count} = tokenize_with_meta(code)
+
     this.code = code
-    this.source_line_count = code.split('\n').length
-    this.tokens = tokenize(code)
-    this.reviver = reviver || null
+    this.source_line_count = line_count
+    this.tokens = tokens
+    this.reviver = typeof reviver === 'function' ? reviver : null
     this.remove_comments = no_comments
     this.remove_blank_lines = no_blank_lines
 
@@ -91,6 +186,28 @@ class Parser {
 
     this.previous_props = []
     this.last_prop = UNDEFINED
+
+    // Record raw primitive sources per container for reviver `context.source`
+    this.sources = this.reviver ? new WeakMap() : null
+    this.top_level_raw_string = UNDEFINED
+  }
+
+  record_source (host, key, source) {
+    if (!this.sources) {
+      return
+    }
+
+    let map = this.sources.get(host)
+    if (!map) {
+      map = new Map()
+      this.sources.set(host, map)
+    }
+
+    if (source !== UNDEFINED) {
+      map.set(String(key), source)
+    } else {
+      map.delete(String(key))
+    }
   }
 
   symbol_for (prefix) {
@@ -101,15 +218,9 @@ class Parser {
     )
   }
 
-  transform (k, {value, context = {}}) {
-    return this.reviver
-      ? this.reviver(k, value, context)
-      : value
-  }
-
   unexpected () {
     const error = new SyntaxError(
-      `Unexpected token '${this.current.value.slice(0, 1)}', "${this.code}" is not valid JSON`
+      `Unexpected token '${this.current.value.slice(0, 1)}', "${preview_code(this.code)}" is not valid JSON`
     )
     Object.assign(error, this.current.loc.start)
     throw error
@@ -304,9 +415,6 @@ class Parser {
   parse_value () {
     const frames = []
 
-    // Start parsing a value at the current token. Returns a completed result
-    // `{value, context}` for primitives, or `null` after pushing a new
-    // container frame onto `frames`.
     const start_value = () => {
       const tt = this.type()
 
@@ -342,20 +450,27 @@ class Parser {
 
       switch (tt) {
       case 'String':
-        set_raw_string_literal(
-          this.comments_host,
-          this.last_prop,
-          this.current.value
-        )
+        if (this.last_prop === UNDEFINED && !frames.length) {
+          this.top_level_raw_string = this.current.value
+        } else {
+          set_raw_string_literal(
+            this.comments_host,
+            this.last_prop,
+            this.current.value
+          )
+        }
         // falls through
       case 'Boolean':
       case 'Null':
       case 'Numeric': {
         const source = this.current.value
+        if (tt !== 'String' && this.last_prop !== UNDEFINED) {
+          delete_raw_string_literal(this.comments_host, this.last_prop)
+        }
         this.next()
         return {
           value: JSON.parse(source),
-          context: {source}
+          source
         }
       }
       default:
@@ -368,16 +483,13 @@ class Parser {
     while (frames.length) {
       const frame = frames[frames.length - 1]
 
-      // Apply a just-finished child value to the top container frame.
       if (completed !== null) {
         if (frame.kind === FRAME_OBJECT) {
-          set_property(
-            frame.container,
-            frame.key,
-            this.transform(frame.key, completed)
-          )
+          set_property(frame.container, frame.key, completed.value)
+          this.record_source(frame.container, frame.key, completed.source)
         } else {
-          frame.container[frame.index] = this.transform(frame.index, completed)
+          frame.container[frame.index] = completed.value
+          this.record_source(frame.container, frame.index, completed.source)
           frame.index ++
         }
 
@@ -495,22 +607,53 @@ class Parser {
       this.unexpected()
     }
 
-    let result = this.transform('', final)
+    let result = this.reviver
+      ? internalize(final.value, final.source, this.reviver, this.sources)
+      : final.value
+
+    if (result === UNDEFINED) {
+      this.restore_comments_host()
+      return UNDEFINED
+    }
 
     // We should run reviver before the checks below,
     // otherwise the comment info will be lost
     if (!this.remove_comments) {
       if (result === null) {
         result = new CommentNull()
-      } else if (!is_object(result)) {
+      } else if (
+        !is_object(result)
+        && typeof result !== 'bigint'
+        && typeof result !== 'symbol'
+        && typeof result !== 'function'
+      ) {
         // 1 -> new Number(1)
-        // true -> new Boolean(1)
+        // true -> new Boolean(true)
         // "foo" -> new String("foo")
 
         // eslint-disable-next-line no-new-object
         result = new Object(result)
+
+        if (
+          this.top_level_raw_string !== UNDEFINED
+          && typeof result.valueOf() === 'string'
+        ) {
+          set_raw_string_literal(
+            result,
+            TOP_LEVEL_RAW_KEY,
+            this.top_level_raw_string
+          )
+        }
       }
 
+      if (is_object(result) && Object.isExtensible(result)) {
+        assign_non_prop_comments(result, this.comments_host)
+      }
+    } else if (
+      !this.remove_blank_lines
+      && is_object(result)
+      && Object.isExtensible(result)
+    ) {
       assign_non_prop_comments(result, this.comments_host)
     }
 

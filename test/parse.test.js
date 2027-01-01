@@ -747,3 +747,67 @@ test('tokenize should keep raw U+2028 in strings and accurate locations across e
     }
   )
 })
+
+test('reviver follows ECMA-262: this binding, undefined deletion, top-level undefined, non-function', t => {
+  // Non-function reviver is ignored like JSON.parse
+  t.deepEqual(parser.parse('{"a": 1}', 123), {a: 1})
+
+  // Top-level returning undefined returns undefined (not {})
+  t.is(parser.parse('{}', () => undefined), undefined)
+  t.is(parser.parse('1', () => undefined), undefined)
+
+  // Property returning undefined deletes the property and its comments
+  const filtered = parser.parse(
+    '{\n  // drop\n  "a": 1,\n  "b": 2\n}',
+    (k, v) => k === 'a' ? undefined : v
+  )
+  t.false('a' in filtered)
+  t.deepEqual(filtered, {b: 2})
+  t.is(parser.stringify(filtered, null, 2), '{\n  "b": 2\n}')
+
+  // Array element returning undefined creates a hole without shrinking length
+  const arr = parser.parse('[1, 2]', (k, v) => k === '0' ? undefined : v)
+  t.is(arr.length, 2)
+  t.false(0 in arr)
+  t.is(arr[1], 2)
+
+  // `this` is bound to holder (never leaks Parser instance) and array keys are strings
+  const seenKeys = []
+  const withThis = parser.parse('{"a": 1, "b": 2, "c": [10]}', function rev (k, v) {
+    seenKeys.push([k, typeof k])
+    if (k === 'a') {
+      return this.b + v
+    }
+    return v
+  })
+  t.is(withThis.a, 3)
+  t.true(seenKeys.some(([k, tk]) => k === '0' && tk === 'string'))
+
+  // Frozen / non-extensible reviver return value with top-level comments does not throw
+  const frozen = parser.parse('// c\n{}', (k, v) => k === '' ? Object.freeze(v) : v)
+  t.true(Object.isFrozen(frozen))
+})
+
+test('parse handles CR line counts, U+2028 in line comments, non-string errors, and long error previews', t => {
+  // Pure CR file preserves trailing blank line in after-all
+  const cr = parser.parse('{\r  "a": 1\r}\r\r')
+  t.deepEqual(cr[Symbol.for('after-all')], [{type: 'BlankLine', inline: false}])
+
+  // U+2028 inside a line comment does not cause a stray SyntaxError
+  const u2028Comment = parser.parse('// hi\u2028still comment\n{"a": 1}')
+  t.is(u2028Comment.a, 1)
+
+  // Non-string input throws consistent TypeError
+  t.throws(() => parser.parse(null), {instanceOf: TypeError, message: 'Input must be a string'})
+  t.throws(() => parser.parse(123), {instanceOf: TypeError, message: 'Input must be a string'})
+
+  // Huge invalid input truncates error preview instead of embedding the full string
+  const huge = `{"a": "${'x'.repeat(5000)}" @}`
+  const err = t.throws(() => parser.parse(huge), {instanceOf: SyntaxError})
+  t.true(err.message.length < 200)
+
+  // Duplicate key overwriting string with non-string clears stale raw string literal
+  const dup = parser.parse('{"a": "\\u00A0", "a": 1}')
+  dup.a = '\u00A0'
+  t.is(parser.stringify(dup, null, 2), '{\n  "a": "\u00A0"\n}')
+})
