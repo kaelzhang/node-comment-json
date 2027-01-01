@@ -255,6 +255,14 @@ test('preserve blank line after inline block comment in arrays', t => {
   t.is(stringify(parse(content), null, 2), content)
 })
 
+test('keep line break after inline block comment', t => {
+  const content = `{
+  "a": 1, /* x */
+  // y
+  "b": 2, /* z */
+
+  /* w */
+  "c": 3
 test('preserve blank lines around a comment after an inline comment', t => {
   const content = `{
   "a": 1, /* x */
@@ -267,6 +275,10 @@ test('preserve blank lines around a comment after an inline comment', t => {
   t.is(stringify(parse(content), null, 2), content)
 })
 
+test('keep line break after inline block comment in arrays', t => {
+  const content = `[
+  1, /* x */
+  // y
 test('preserve blank line before a comment after an inline line comment', t => {
   const content = `[
   1, // x
